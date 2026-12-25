@@ -17,10 +17,15 @@ const I18N = {
     btn_flashlight: "🔦 Flashlight",
     btn_reflex: "✋ Hand Chirp",
     btn_padd: "🎮 Gamepad (padd)",
+    btn_wake: "⚡ Wake & Stand",
+    btn_relax: "💤 Relax Motors",
     btn_quack: "🦆 Quack",
     btn_shake: "↔️ Shake Head",
     btn_greet: "👋 Greet",
+    btn_duckctl: "🕹️ duckctl Console",
     btn_mock_hand: "🧪 Mock Hand Near",
+    duckctl_opened: (url) => `Native duckctl console started at ${url} (DuckMind WebRTC paused to prevent disconnect).`,
+    duckctl_closed: "Closed duckctl console and reconnected DuckMind.",
     on: "ON",
     off: "OFF",
     paused: "PAUSED",
@@ -63,10 +68,15 @@ const I18N = {
     btn_flashlight: "🔦 补光灯",
     btn_reflex: "✋ 手近秒叫",
     btn_padd: "🎮 手柄 (padd)",
+    btn_wake: "⚡ 唤醒站立",
+    btn_relax: "💤 放松电机",
     btn_quack: "🦆 呱呱叫",
     btn_shake: "↔️ 摇头",
     btn_greet: "👋 打招呼",
+    btn_duckctl: "🕹️ 原生控制台",
     btn_mock_hand: "🧪 模拟手靠近",
+    duckctl_opened: (url) => `已启动 duckctl 原生控制台：${url}（已自动暂停 DuckMind 连接以防断连）。`,
+    duckctl_closed: "已关闭 duckctl 原生控制台，并自动重连 DuckMind。",
     on: "开",
     off: "关",
     paused: "已暂停",
@@ -101,7 +111,7 @@ function detectInitialLang() {
 
 const state = {
   lang: detectInitialLang(),
-  modes: { theremin: false, laser_track: false, flashlight: false, reflex: false, padd: null },
+  modes: { theremin: false, laser_track: false, flashlight: false, reflex: false, padd: null, duckctl: false },
   mockHand: false,
   busy: false,
   frameCount: 0,
@@ -179,7 +189,7 @@ function setPill(id, text, ok) {
   if (ok === false) p.classList.add("err");
 }
 
-function updateToggleButtons(robot, reflex, isMock) {
+function updateToggleButtons(robot, reflex, duckctl, isMock) {
   const dict = t();
   const nm = robot.native_modes || {};
   state.modes.theremin = !!nm.theremin;
@@ -187,6 +197,7 @@ function updateToggleButtons(robot, reflex, isMock) {
   state.modes.flashlight = !!nm.flashlight;
   state.modes.reflex = !!(reflex && reflex.enabled);
   state.modes.padd = robot.padd_enabled;
+  state.modes.duckctl = !!(duckctl && duckctl.running);
 
   const setBtn = (id, label, active) => {
     const b = el(id);
@@ -197,6 +208,7 @@ function updateToggleButtons(robot, reflex, isMock) {
   setBtn("btn-laser", dict.btn_laser, state.modes.laser_track);
   setBtn("btn-flashlight", dict.btn_flashlight, state.modes.flashlight);
   setBtn("btn-reflex", dict.btn_reflex, state.modes.reflex);
+  setBtn("btn-duckctl", dict.btn_duckctl, state.modes.duckctl);
 
   const paddBtn = el("btn-padd");
   const paddState = state.modes.padd === null ? "--" : (state.modes.padd ? dict.on : dict.paused);
@@ -224,7 +236,7 @@ function renderStatus(data) {
   setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
   setPill("pill-posture", dict.pill_posture(r.posture || "--", r.gaze || "--"), null);
   renderTof(r.tof);
-  updateToggleButtons(r, data.reflex, data.mock);
+  updateToggleButtons(r, data.reflex, data.duckctl, data.mock);
 }
 
 async function pollStatus() {
@@ -391,9 +403,34 @@ window.addEventListener("DOMContentLoaded", () => {
   el("btn-reflex").addEventListener("click", () => toggleMode("reflex", !state.modes.reflex));
   el("btn-padd").addEventListener("click", () => toggleMode("padd", !(state.modes.padd === true)));
 
+  el("btn-wake").addEventListener("click", () => quickAction("wake"));
+  el("btn-relax").addEventListener("click", () => quickAction("relax"));
   el("btn-quack").addEventListener("click", () => toggleMode("quack", true));
   el("btn-shake").addEventListener("click", () => quickAction("shake_head"));
   el("btn-greet").addEventListener("click", () => quickAction("greet"));
+
+  el("btn-duckctl").addEventListener("click", async () => {
+    const opening = !state.modes.duckctl;
+    try {
+      const res = await fetch(opening ? "/api/duckctl/open" : "/api/duckctl/close", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        appendMessage("assistant", `duckctl error: ${data.detail || res.statusText}`);
+      } else if (opening) {
+        appendMessage("assistant", t().duckctl_opened(data.url || "(started)"));
+        if (data.url) window.open(data.url, "_blank", "noopener");
+      } else {
+        appendMessage("assistant", t().duckctl_closed);
+      }
+      pollStatus();
+    } catch (err) {
+      appendMessage("assistant", `duckctl failed: ${err.message}`);
+    }
+  });
 
   el("btn-mock-hand").addEventListener("click", async () => {
     await fetch("/api/mock/hand", {

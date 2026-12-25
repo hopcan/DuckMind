@@ -19,6 +19,8 @@ class MockRobot(RobotBackend):
     def __init__(self, serial: str = "mock-duck-0250"):
         self.serial = serial
         self.connected = False
+        self.homed = True
+        self.enabled = True
         self.posture = "standing"
         self.gaze = "center"
         self.x = 0.0
@@ -81,8 +83,10 @@ class MockRobot(RobotBackend):
             "telemetry_age_s": 0.02,
             "posture": self.posture,
             "gaze": self.gaze,
+            "homed": self.homed,
+            "enabled": self.enabled,
             "odom": {"x": round(self.x, 3), "y": round(self.y, 3), "yaw_deg": round(math.degrees(self.yaw), 1)},
-            "safety": {"fallen": False, "limp": False, "picked_up": False},
+            "safety": {"fallen": False, "limp": not self.enabled, "picked_up": False},
             "battery_percent": self.battery_percent,
             "cpu_temp_c": self.cpu_temp_c,
             "tof": self.get_tof(),
@@ -151,7 +155,30 @@ class MockRobot(RobotBackend):
         self.action_log.append({"action": "sit", "t": time.monotonic()})
         return {"accepted": True, "posture": "sitting"}
 
+    async def wake(self) -> dict[str, Any]:
+        await asyncio.sleep(0.05)
+        steps = []
+        if not self.homed:
+            self.homed = True
+            steps.append("init")
+        if not self.enabled:
+            self.enabled = True
+            steps.append("enable")
+        if self.posture != "standing":
+            self.posture = "standing"
+            steps.append("stand")
+        self.action_log.append({"action": "wake", "steps": steps, "t": time.monotonic()})
+        return {"accepted": True, "steps": steps, "homed": True, "enabled": True, "posture": "standing"}
+
+    async def relax(self) -> dict[str, Any]:
+        await self.stop()
+        self.enabled = False
+        self.action_log.append({"action": "relax", "t": time.monotonic()})
+        return {"accepted": True, "enabled": False}
+
     async def stand(self) -> dict[str, Any]:
+        if not self.homed or not self.enabled:
+            return await self.wake()
         await asyncio.sleep(0.05)
         self.posture = "standing"
         self.action_log.append({"action": "stand", "t": time.monotonic()})

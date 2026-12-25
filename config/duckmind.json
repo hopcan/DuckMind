@@ -73,6 +73,7 @@
     "action": "chirp"
   },
   "robot": {
+    "name": "duck-86c4",
     "serial": "0eb8f53ce2224176",
     "ssh_user": "microduck",
     "remote_web_port": 8080,

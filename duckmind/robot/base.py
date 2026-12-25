@@ -58,7 +58,15 @@ class RobotBackend(ABC):
 
     @abstractmethod
     async def stand(self) -> dict[str, Any]:
-        """Transition duck to standing posture."""
+        """Ensure motors are homed/enabled and transition duck to standing posture."""
+
+    @abstractmethod
+    async def wake(self) -> dict[str, Any]:
+        """Home (robot.init) and enable (robot.enable) motors so the duck stands ready."""
+
+    @abstractmethod
+    async def relax(self) -> dict[str, Any]:
+        """Stop motion and disable motor power (limp/rest)."""
 
     @abstractmethod
     async def chirp(self) -> dict[str, Any]:

@@ -55,3 +55,26 @@ def test_mock_hand_and_reflex_toggle():
         st = client.get("/api/status").json()
         assert st["robot"]["hand_near"] is True
         assert st["reflex"]["enabled"] is True
+
+
+def test_duckctl_open_pauses_robot_and_close_reconnects():
+    with _make_client() as client:
+        r_open = client.post("/api/duckctl/open", json={})
+        assert r_open.status_code == 200
+        body = r_open.json()
+        assert body["running"] is True
+        assert body["url"].startswith("http://127.0.0.1:")
+
+        # Robot WebRTC is paused while duckctl owns the duck
+        st_open = client.get("/api/status").json()
+        assert st_open["robot"]["connected"] is False
+        assert st_open["duckctl"]["running"] is True
+
+        r_close = client.post("/api/duckctl/close", json={})
+        assert r_close.status_code == 200
+        assert r_close.json()["running"] is False
+        assert r_close.json()["robot_reconnected"] is True
+
+        st_closed = client.get("/api/status").json()
+        assert st_closed["robot"]["connected"] is True
+

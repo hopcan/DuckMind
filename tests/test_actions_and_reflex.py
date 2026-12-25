@@ -60,3 +60,25 @@ async def test_tof_reflex_triggers_debounces_and_rearms():
     robot.set_hand_near(False)
     assert await reflex.poll_once() is False
     assert reflex._armed is True
+
+
+async def test_stand_auto_wakes_disabled_robot_and_relax_disables():
+    robot = MockRobot()
+    await robot.connect()
+    robot.homed = False
+    robot.enabled = False
+    robot.posture = "sitting"
+
+    safety = SafetyController(robot, MotionConfig())
+    actions = ActionExecutor(robot, safety)
+
+    res = await actions.execute_sequence([{"action": "stand"}])
+    assert res["ok"] is True
+    assert robot.homed is True
+    assert robot.enabled is True
+    assert robot.posture == "standing"
+
+    res_relax = await actions.execute_sequence([{"action": "relax"}])
+    assert res_relax["ok"] is True
+    assert robot.enabled is False
+

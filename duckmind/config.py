@@ -88,6 +88,7 @@ class ReflexConfig(BaseModel):
 
 
 class RobotConfig(BaseModel):
+    name: str = "duck-86c4"
     serial: str = "0eb8f53ce2224176"
     ssh_user: str = "microduck"
     remote_web_port: int = Field(default=8080, ge=1, le=65535)
@@ -128,4 +129,6 @@ def load_config(path: str | Path | None = None) -> DuckMindConfig:
         cfg.vlm.model = os.environ["DUCKMIND_VLM_MODEL"]
     if os.environ.get("DUCKMIND_SERIAL"):
         cfg.robot.serial = os.environ["DUCKMIND_SERIAL"]
+    if os.environ.get("DUCKMIND_NAME"):
+        cfg.robot.name = os.environ["DUCKMIND_NAME"]
     return cfg

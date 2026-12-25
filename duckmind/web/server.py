@@ -20,6 +20,7 @@ from ..control.safety import SafetyController
 from ..models.manager import ModelManager
 from ..models.vision import VisionClient
 from ..robot.base import RobotBackend
+from ..robot.duckctl import DuckctlManager
 from ..robot.mock_robot import MockRobot
 from ..robot.physical_robot import PhysicalRobot
 
@@ -45,6 +46,10 @@ class MockHandRequest(BaseModel):
     near: bool
 
 
+class DuckctlOpenRequest(BaseModel):
+    name: str | None = None
+
+
 def create_app(
     *,
     config: DuckMindConfig,
@@ -67,6 +72,7 @@ def create_app(
     actions = ActionExecutor(robot, safety, vision)
     reflex = ReflexEngine(robot, safety, config.reflex)
     agent = DuckAgent(config, actions)
+    duckctl = DuckctlManager(default_name=config.robot.name, mock=isinstance(robot, MockRobot))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -76,6 +82,7 @@ def create_app(
         try:
             yield
         finally:
+            duckctl.close()
             await reflex.stop()
             await robot.close()
             models.stop()
@@ -102,6 +109,7 @@ def create_app(
             "robot": robot.status(),
             "models": models.status(),
             "reflex": reflex.status(),
+            "duckctl": duckctl.status(),
             "safety": {
                 "is_moving": safety.is_moving,
                 "heartbeat_fresh": safety.heartbeat_fresh(),
@@ -186,6 +194,24 @@ def create_app(
             raise HTTPException(status_code=404, detail="Available in Mock mode only")
         robot.set_hand_near(req.near)
         return {"ok": True, "hand_near": req.near}
+
+    @app.post("/api/duckctl/open")
+    async def api_duckctl_open(req: DuckctlOpenRequest | None = None) -> dict[str, Any]:
+        target_name = req.name if req and req.name else config.robot.name
+        await safety.emergency_stop("Switching to duckctl native console")
+        await robot.close()
+        try:
+            res = await duckctl.open(target_name)
+            return res
+        except Exception as exc:
+            await robot.connect()
+            raise HTTPException(status_code=502, detail=str(exc))
+
+    @app.post("/api/duckctl/close")
+    async def api_duckctl_close() -> dict[str, Any]:
+        res = duckctl.close()
+        await robot.connect()
+        return {**res, "robot_reconnected": bool(robot.status().get("connected"))}
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

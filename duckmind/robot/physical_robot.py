@@ -73,6 +73,8 @@ class PhysicalRobot(RobotBackend):
             "telemetry_age_s": telemetry_age,
             "posture": posture,
             "gaze": self.gaze,
+            "homed": peer.policies.get("homed") if peer else None,
+            "enabled": peer.policies.get("enabled") if peer else None,
             "safety": safety,
             "battery_percent": state.get("battery_percent") or (peer.health.get("battery_percent") if peer else None),
             "cpu_temp_c": state.get("cpu_temp_c") or (peer.health.get("cpu_temp_c") if peer else None),
@@ -122,9 +124,71 @@ class PhysicalRobot(RobotBackend):
         await asyncio.sleep(0.6)
         return {"accepted": True, "posture": "sitting", "result": res}
 
+    async def wake(self) -> dict[str, Any]:
+        """Home and enable motors over WebRTC so the duck can stand without a gamepad."""
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
+        if isinstance(policies, dict):
+            self.peer.policies = policies
+
+        steps: list[str] = []
+        if not self.peer.policies.get("homed"):
+            await self.peer.rpc("robot.init", {}, timeout_ms=4000)
+            steps.append("init")
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.35)
+                policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
+                if isinstance(policies, dict):
+                    self.peer.policies = policies
+                    if policies.get("homed"):
+                        break
+
+        if not self.peer.policies.get("enabled"):
+            await self.peer.rpc("robot.enable", {"on": True, "toggle": False}, timeout_ms=4000)
+            steps.append("enable")
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.35)
+                policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
+                if isinstance(policies, dict):
+                    self.peer.policies = policies
+                    if policies.get("enabled"):
+                        break
+
+        if self.peer.state.get("seated") is True:
+            await self.peer.rpc("robot.do", {"skill": "sit_toggle"}, timeout_ms=3000)
+            steps.append("stand")
+            await asyncio.sleep(0.6)
+
+        return {
+            "accepted": True,
+            "steps": steps,
+            "homed": self.peer.policies.get("homed"),
+            "enabled": self.peer.policies.get("enabled"),
+            "posture": "sitting" if self.peer.state.get("seated") else "standing",
+        }
+
+    async def relax(self) -> dict[str, Any]:
+        """Stop motion and release motor torque cleanly."""
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        await self.peer.rpc("robot.stop", {}, timeout_ms=2000)
+        res = await self.peer.rpc("robot.enable", {"on": False, "toggle": False}, timeout_ms=3000)
+        try:
+            policies = await self.peer.rpc("robot.policies", {}, timeout_ms=2000)
+            if isinstance(policies, dict):
+                self.peer.policies = policies
+        except Exception:
+            pass
+        return {"accepted": True, "enabled": False, "result": res}
+
     async def stand(self) -> dict[str, Any]:
         if not self.peer:
             raise RuntimeError("Robot not connected")
+        if not self.peer.policies.get("homed") or not self.peer.policies.get("enabled"):
+            return await self.wake()
         if self.peer.state.get("seated") is False:
             return {"accepted": True, "posture": "standing", "already": True}
         res = await self.peer.rpc("robot.do", {"skill": "sit_toggle"}, timeout_ms=3000)
