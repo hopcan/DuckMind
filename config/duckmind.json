@@ -42,7 +42,7 @@
       "on",
       "--no-warmup"
     ],
-    "model_dir": "~/microduck/Microduck-with-Jetson/data/jetson-runtime/models",
+    "model_dir": "data/runtime/models",
     "startup_timeout_s": 180
   },
   "vlm": {

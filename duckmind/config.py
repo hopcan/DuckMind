@@ -25,11 +25,12 @@ class LlmConfig(BaseModel):
     timeout_s: float = Field(default=90.0, gt=0)
     auto_start: bool = True
     command: list[str] = Field(default_factory=list)
-    model_dir: str = "~/microduck/Microduck-with-Jetson/data/jetson-runtime/models"
+    model_dir: str = "data/runtime/models"
     startup_timeout_s: int = Field(default=180, ge=10)
 
     def resolved_command(self) -> list[str]:
-        model_dir = str(Path(os.environ.get("DUCKMIND_MODEL_DIR", self.model_dir)).expanduser())
+        raw_dir = Path(os.environ.get("DUCKMIND_MODEL_DIR", self.model_dir)).expanduser()
+        model_dir = str(raw_dir if raw_dir.is_absolute() else (ROOT_DIR / raw_dir))
         return [
             part.format(
                 model_dir=model_dir,

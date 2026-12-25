@@ -13,9 +13,9 @@ cd "$REPO_DIR"
 # Avoid system/Clash proxies intercepting localhost model APIs or LAN duck traffic
 unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
 
-# Put Thor's llama-server (from Microduck-with-Jetson runtime if installed) on PATH
-if [[ -d "$HOME/microduck/Microduck-with-Jetson/data/jetson-runtime/vulkan" ]]; then
-    export PATH="$HOME/microduck/Microduck-with-Jetson/data/jetson-runtime/vulkan:$PATH"
+# Put DuckMind's local llama-server runtime on PATH if present
+if [[ -d "$REPO_DIR/data/runtime/bin" ]]; then
+    export PATH="$REPO_DIR/data/runtime/bin:$PATH"
 fi
 
 PYTHON="${DUCKMIND_PYTHON:-$REPO_DIR/.venv/bin/python}"

@@ -29,6 +29,8 @@ Lightweight, standalone dual-model robotics agent and Web Dashboard for **Microd
 ### 1. Local Testing with MockRobot (Windows / Linux)
 
 ```bash
+git clone --depth 1 https://github.com/hopcan/DuckMind.git
+cd DuckMind
 python -m venv .venv
 # Windows: .venv\Scripts\activate  |  Linux: source .venv/bin/activate
 pip install -r requirements.txt
@@ -45,11 +47,13 @@ Open `http://127.0.0.1:8765/` in your browser. Click **Mock Hand Near** with **H
    ```bash
    ssh-copy-id microduck@192.168.9.5
    ```
-2. Install dependencies inside a clean `.venv`:
+2. Clone the repository and install dependencies inside a clean `.venv`:
    ```bash
+   git clone --depth 1 https://github.com/hopcan/DuckMind.git ~/DuckMind
+   cd ~/DuckMind
    python3.12 -m venv .venv
    .venv/bin/pip install -r requirements.txt
-   .venv/bin/python -m playwright install chromium
+   .venv/bin/python -m playwright install --with-deps chromium
    ```
 3. Launch against a LAN duck or via Thor's offline hotspot:
    ```bash
@@ -64,7 +68,27 @@ Open `http://127.0.0.1:8765/` in your browser. Click **Mock Hand Near** with **H
    bash scripts/install_systemd.sh --hotspot
    ```
 
-### 3. Run Automated Tests
+### 3. Model Setup & Configuration
+
+All model settings live in [config/duckmind.json](config/duckmind.json) under `llm` (planner) and `vlm` (vision):
+
+- **Default Planner (`Nemotron-3.5-Bolt-E4B`)**:
+  ```bash
+  mkdir -p data/runtime/bin data/runtime/models
+  curl -L --fail --retry 3 -o /tmp/llama-vulkan-arm64.tar.gz https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-vulkan-arm64.tar.gz
+  tar -xzf /tmp/llama-vulkan-arm64.tar.gz -C data/runtime/bin --strip-components=1
+  curl -L -C - --fail --retry 3 -o data/runtime/models/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB/resolve/main/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf
+  ```
+  `llm.auto_start: true` automatically starts `llama-server` on `:18080/v1` if not already running, or reuses an existing instance.
+- **Default VLM (`qwen2.5vl:7b` via Ollama)**:
+  ```bash
+  command -v ollama >/dev/null || curl -fsSL https://ollama.com/install.sh | sh
+  ollama pull qwen2.5vl:7b
+  ```
+- **Custom Local / Remote OpenAI-Compatible Models**:
+  Update `base_url`, `model`, set `auto_start: false`, and optionally add `api_key_env` (name of an environment variable holding your key) in `config/duckmind.json`, or override via env vars `DUCKMIND_LLM_URL`, `DUCKMIND_LLM_MODEL`, `DUCKMIND_VLM_URL`, `DUCKMIND_VLM_MODEL`, and `DUCKMIND_MODEL_DIR`.
+
+### 4. Run Automated Tests
 
 ```bash
 pytest -v
