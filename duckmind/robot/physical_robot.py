@@ -1,0 +1,151 @@
+"""Physical Microduck 0.25.0 backend combining SSH tunnel + WebRTC peer + robotctl."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Any
+
+from ..config import RobotConfig
+from .base import LOOK_DIRECTIONS, LOOK_TARGETS, NATIVE_MODES, RobotBackend
+from .ssh_tunnel import SshTunnelManager
+from .webrtc_peer import WebRtcPeer
+
+log = logging.getLogger(__name__)
+
+
+class PhysicalRobot(RobotBackend):
+    """Controls a real Microduck 0.25.0 without installing any extra services on the duck."""
+
+    def __init__(self, duck_ip: str, config: RobotConfig):
+        self.duck_ip = duck_ip
+        self.config = config
+        self.ssh = SshTunnelManager(
+            duck_ip=duck_ip,
+            ssh_user=config.ssh_user,
+            remote_web_port=config.remote_web_port,
+            remote_signal_port=config.remote_signal_port,
+        )
+        self.peer: WebRtcPeer | None = None
+        self.active_modes: dict[str, bool] = {m: False for m in NATIVE_MODES}
+        self.padd_enabled: bool | None = None
+        self.gaze: str = "center"
+        self._connect_error: str | None = None
+
+    async def connect(self) -> None:
+        try:
+            web_port, signal_port = await self.ssh.start_tunnel()
+            self.peer = WebRtcPeer(
+                host="127.0.0.1",
+                web_port=web_port,
+                signal_port=signal_port,
+                serial=self.config.serial,
+                state_hz=self.config.state_hz,
+            )
+            await self.peer.start()
+            self._connect_error = None
+        except Exception as exc:
+            self._connect_error = str(exc)
+            log.error("Failed to connect to physical duck %s: %s", self.duck_ip, exc)
+
+    async def close(self) -> None:
+        if self.peer:
+            await self.peer.close()
+            self.peer = None
+        self.ssh.stop_tunnel()
+
+    def status(self) -> dict[str, Any]:
+        peer = self.peer
+        connected = bool(peer and peer.connected)
+        state = (peer.state if peer else {}) or {}
+        safety = state.get("safety") or {}
+        telemetry_age = round(time.monotonic() - peer.state_at, 2) if (peer and peer.state_at) else None
+        posture = "sitting" if state.get("seated") else "standing"
+        return {
+            "mode": "physical",
+            "connected": connected,
+            "duck_ip": self.duck_ip,
+            "serial": (peer.identity.get("serial") if peer else None) or self.config.serial,
+            "name": (peer.identity.get("name") if peer else None) or "microduck",
+            "release": peer.identity.get("release") if peer else None,
+            "error": (peer.last_error if peer else None) or self._connect_error,
+            "telemetry_age_s": telemetry_age,
+            "posture": posture,
+            "gaze": self.gaze,
+            "safety": safety,
+            "battery_percent": state.get("battery_percent") or (peer.health.get("battery_percent") if peer else None),
+            "cpu_temp_c": state.get("cpu_temp_c") or (peer.health.get("cpu_temp_c") if peer else None),
+            "tof": self.get_tof(),
+            "native_modes": dict(self.active_modes),
+            "padd_enabled": self.padd_enabled,
+        }
+
+    def get_tof(self) -> dict[str, Any]:
+        if not self.peer:
+            return {"available": False, "zones": [], "nearest_m": None}
+        return self.peer.tof
+
+    async def get_camera_jpeg(self) -> bytes:
+        if not self.peer:
+            raise RuntimeError("WebRTC peer is not initialized")
+        return await self.peer.capture_jpeg()
+
+    async def send_velocity(self, vx: float, vyaw: float) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        return await self.peer.rpc("robot.move", {"vx": float(vx), "vy": 0.0, "vyaw": float(vyaw)}, timeout_ms=1500)
+
+    async def stop(self) -> dict[str, Any]:
+        if not self.peer:
+            return {"accepted": False, "error": "Not connected"}
+        res = await self.peer.rpc("robot.stop", {}, timeout_ms=2000)
+        return {"accepted": True, "result": res}
+
+    async def look(self, direction: str) -> dict[str, Any]:
+        if direction not in LOOK_DIRECTIONS:
+            raise ValueError(f"Unknown look direction: {direction!r}")
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        target = LOOK_TARGETS[direction]
+        res = await self.peer.rpc("robot.look", target, timeout_ms=2500)
+        self.gaze = direction
+        await asyncio.sleep(0.35)
+        return {"accepted": True, "direction": direction, "result": res}
+
+    async def sit(self) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        if self.peer.state.get("seated") is True:
+            return {"accepted": True, "posture": "sitting", "already": True}
+        res = await self.peer.rpc("robot.do", {"skill": "sit_toggle"}, timeout_ms=3000)
+        await asyncio.sleep(0.6)
+        return {"accepted": True, "posture": "sitting", "result": res}
+
+    async def stand(self) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        if self.peer.state.get("seated") is False:
+            return {"accepted": True, "posture": "standing", "already": True}
+        res = await self.peer.rpc("robot.do", {"skill": "sit_toggle"}, timeout_ms=3000)
+        await asyncio.sleep(0.6)
+        return {"accepted": True, "posture": "standing", "result": res}
+
+    async def chirp(self) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        res = await self.peer.rpc("robot.sound", {"tag": "chirp"}, timeout_ms=2000)
+        return {"accepted": True, "sound": "chirp", "result": res}
+
+    async def quack(self) -> dict[str, Any]:
+        return await self.ssh.quack()
+
+    async def set_mode(self, mode: str, enabled: bool) -> dict[str, Any]:
+        res = await self.ssh.set_mode(mode, enabled)
+        self.active_modes[mode] = enabled
+        return res
+
+    async def set_padd(self, enabled: bool) -> dict[str, Any]:
+        res = await self.ssh.set_padd(enabled)
+        self.padd_enabled = enabled
+        return res

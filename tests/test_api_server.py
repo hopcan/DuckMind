@@ -1,0 +1,57 @@
+"""FastAPI endpoint tests against MockRobot."""
+
+from fastapi.testclient import TestClient
+
+from duckmind.config import DuckMindConfig
+from duckmind.web.server import create_app
+
+
+def _make_client() -> TestClient:
+    cfg = DuckMindConfig()
+    cfg.llm.auto_start = False
+    cfg.vlm.auto_start = False
+    app = create_app(config=cfg, mock=True)
+    return TestClient(app)
+
+
+def test_dashboard_and_status_endpoints():
+    with _make_client() as client:
+        r_home = client.get("/")
+        assert r_home.status_code == 200
+        assert "DuckMind" in r_home.text
+
+        r_status = client.get("/api/status")
+        assert r_status.status_code == 200
+        body = r_status.json()
+        assert body["mock"] is True
+        assert body["robot"]["connected"] is True
+        assert len(body["robot"]["tof"]["zones"]) == 64
+
+
+def test_camera_frame_returns_jpeg():
+    with _make_client() as client:
+        r = client.get("/api/camera/frame")
+        assert r.status_code == 200
+        assert r.headers["content-type"] == "image/jpeg"
+        assert r.content[:2] == b"\xff\xd8"
+
+
+def test_mode_toggles_and_stop():
+    with _make_client() as client:
+        r = client.post("/api/mode", json={"mode": "theremin", "enabled": True})
+        assert r.status_code == 200
+        assert r.json()["enabled"] is True
+
+        r_stop = client.post("/api/stop")
+        assert r_stop.status_code == 200
+        assert r_stop.json()["stopped"] is True
+        assert "theremin" in r_stop.json()["disabled_modes"]
+
+
+def test_mock_hand_and_reflex_toggle():
+    with _make_client() as client:
+        assert client.post("/api/mode", json={"mode": "reflex", "enabled": True}).status_code == 200
+        assert client.post("/api/mock/hand", json={"near": True}).status_code == 200
+        st = client.get("/api/status").json()
+        assert st["robot"]["hand_near"] is True
+        assert st["reflex"]["enabled"] is True

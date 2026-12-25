@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DuckMind — Jetson Thor × MicroDuck 0.25.0</title>
+  <link rel="stylesheet" href="/static/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🦆</span>
+      <div>
+        <h1>DuckMind</h1>
+        <p class="subtitle" data-i18n="subtitle">Nemotron-E4B Planner · Qwen2.5-VL Vision · MicroDuck 0.25.0</p>
+      </div>
+    </div>
+    <div class="pills" id="status-pills">
+      <span class="pill" id="pill-robot">Robot: connecting…</span>
+      <span class="pill" id="pill-llm">LLM: checking…</span>
+      <span class="pill" id="pill-vlm">VLM: checking…</span>
+      <span class="pill" id="pill-battery">Battery: --</span>
+      <span class="pill" id="pill-posture">Posture: --</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-lang" class="btn-lang" title="Switch language / 切换语言">中文 / EN</button>
+      <button id="btn-stop" class="btn-stop" title="Immediately stop robot and disable active modes" data-i18n="stop">STOP</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="left-col">
+      <div class="card camera-card">
+        <div class="card-head">
+          <h2 data-i18n="camera_title">Robot POV Camera</h2>
+          <span class="badge" id="camera-meta" data-i18n="camera_wait">Waiting for frames…</span>
+        </div>
+        <div class="camera-wrap">
+          <img id="camera-img" alt="Robot POV" />
+          <div id="camera-placeholder" class="placeholder" data-i18n="camera_placeholder">Waiting for camera stream…</div>
+        </div>
+      </div>
+
+      <div class="grid-two">
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="tof_title">8×8 ToF Depth</h2>
+            <span class="badge" id="tof-nearest">-- cm</span>
+          </div>
+          <div id="tof-grid" class="tof-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2 data-i18n="native_title">0.25.0 Native &amp; Reflex</h2>
+            <span class="badge" id="reflex-count">Reflex: 0</span>
+          </div>
+          <div class="controls-grid">
+            <button class="toggle-btn" data-mode="theremin" id="btn-theremin">🎵 Theremin: OFF</button>
+            <button class="toggle-btn" data-mode="laser_track" id="btn-laser">🔴 Laser Track: OFF</button>
+            <button class="toggle-btn" data-mode="flashlight" id="btn-flashlight">🔦 Flashlight: OFF</button>
+            <button class="toggle-btn" data-mode="reflex" id="btn-reflex">✋ Hand Chirp: OFF</button>
+            <button class="toggle-btn" data-mode="padd" id="btn-padd">🎮 Gamepad (padd): --</button>
+            <button class="action-btn" id="btn-quack" data-i18n="btn_quack">🦆 Quack</button>
+            <button class="action-btn" id="btn-shake" data-i18n="btn_shake">↔️ Shake Head</button>
+            <button class="action-btn" id="btn-greet" data-i18n="btn_greet">👋 Greet</button>
+            <button class="toggle-btn hidden" id="btn-mock-hand">🧪 Mock Hand Near: OFF</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="right-col card chat-card">
+      <div class="card-head">
+        <h2 data-i18n="chat_title">Agent Console</h2>
+        <button id="btn-reset" class="btn-ghost" data-i18n="new_chat">New Chat</button>
+      </div>
+
+      <div id="chat-log" class="chat-log">
+        <div class="msg assistant">
+          <div class="bubble" id="welcome-msg" data-i18n="welcome">Hi! I'm DuckMind. Ask me to look around, shake my head, walk, or switch on theremin / laser tracking.</div>
+        </div>
+      </div>
+
+      <div class="chips" id="quick-chips">
+        <button class="chip" data-chip="see">👀 What do you see?</button>
+        <button class="chip" data-chip="around">🧭 Look around</button>
+        <button class="chip" data-chip="shake">🦆 Shake &amp; Quack</button>
+        <button class="chip" data-chip="walk">🐾 Walk 2s</button>
+        <button class="chip" data-chip="theremin">🎵 Theremin On</button>
+        <button class="chip" data-chip="status">📊 Status</button>
+      </div>
+
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" placeholder="Tell DuckMind what to do (English or 中文)…" autocomplete="off" />
+        <button id="btn-send" type="submit" class="btn-primary" data-i18n="send">Send</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

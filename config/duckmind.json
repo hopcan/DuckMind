@@ -1,0 +1,89 @@
+{
+  "llm": {
+    "base_url": "http://127.0.0.1:18080/v1",
+    "model": "nemotron-e4b",
+    "context": 65536,
+    "max_tokens": 512,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "thinking": false,
+    "timeout_s": 90.0,
+    "auto_start": true,
+    "command": [
+      "llama-server",
+      "-m",
+      "{model_dir}/Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+      "--alias",
+      "{model}",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "18080",
+      "-ngl",
+      "999",
+      "-np",
+      "1",
+      "-c",
+      "{context}",
+      "-t",
+      "6",
+      "-b",
+      "256",
+      "-ub",
+      "128",
+      "--jinja",
+      "--reasoning",
+      "off",
+      "-ctk",
+      "q4_0",
+      "-ctv",
+      "q4_0",
+      "-fa",
+      "on",
+      "--no-warmup"
+    ],
+    "model_dir": "~/microduck/Microduck-with-Jetson/data/jetson-runtime/models",
+    "startup_timeout_s": 180
+  },
+  "vlm": {
+    "enabled": true,
+    "base_url": "http://127.0.0.1:11434/v1",
+    "model": "qwen2.5vl:7b",
+    "max_tokens": 256,
+    "max_image_side": 768,
+    "temperature": 0.2,
+    "timeout_s": 120.0,
+    "auto_start": false
+  },
+  "motion": {
+    "forward_speed_mps": 0.25,
+    "reverse_speed_mps": 0.25,
+    "turn_speed_radps": 0.6,
+    "default_motion_seconds": 1.5,
+    "max_motion_seconds": 5.0,
+    "tof_brake_m": 0.20,
+    "heartbeat_timeout_s": 3.5
+  },
+  "reflex": {
+    "enabled": false,
+    "trigger_m": 0.22,
+    "release_m": 0.30,
+    "cooldown_s": 1.5,
+    "poll_interval_s": 0.15,
+    "action": "chirp"
+  },
+  "robot": {
+    "serial": "0eb8f53ce2224176",
+    "ssh_user": "microduck",
+    "remote_web_port": 8080,
+    "remote_signal_port": 8443,
+    "state_hz": 10,
+    "hotspot_ssid": "ThorDuck",
+    "hotspot_pass": "12345678",
+    "hotspot_ip": "10.42.0.1"
+  },
+  "agent": {
+    "max_iterations": 6,
+    "history_max_turns": 8
+  }
+}

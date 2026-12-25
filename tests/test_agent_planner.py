@@ -1,0 +1,124 @@
+"""Tests for DuckAgent OpenAI tool-calling loop with mocked LLM and VLM."""
+
+from __future__ import annotations
+
+import json
+import pytest
+
+from duckmind.agent.planner import DuckAgent
+from duckmind.config import DuckMindConfig
+from duckmind.control.actions import ActionExecutor
+from duckmind.control.safety import SafetyController
+from duckmind.robot.mock_robot import MockRobot
+
+
+class StubVision:
+    async def inspect(self, jpeg_bytes: bytes, question: str):
+        assert len(jpeg_bytes) > 100
+        return {"ok": True, "answer": "There is a blue ball and a red cone.", "model": "stub-vlm"}
+
+
+async def test_agent_executes_tool_call_and_replies():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+    actions = ActionExecutor(robot, safety, vision=StubVision())  # type: ignore[arg-type]
+    agent = DuckAgent(cfg, actions)
+
+    responses = [
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_1",
+                                "type": "function",
+                                "function": {
+                                    "name": "robot_mode",
+                                    "arguments": json.dumps({"mode": "theremin", "enabled": True}),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Theremin mode is now on! Wave your hand in front of my beak.",
+                    }
+                }
+            ]
+        },
+    ]
+
+    async def fake_call_llm(messages, tools):
+        return responses.pop(0)
+
+    agent._call_llm = fake_call_llm  # type: ignore[method-assign]
+    result = await agent.chat("Turn on theremin mode")
+
+    assert result["ok"] is True
+    assert robot.active_modes["theremin"] is True
+    assert len(result["tool_events"]) == 1
+    assert result["tool_events"][0]["name"] == "robot_mode"
+    assert "Theremin" in result["reply"]
+
+
+async def test_agent_inspect_scene_uses_vlm():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+    actions = ActionExecutor(robot, safety, vision=StubVision())  # type: ignore[arg-type]
+    agent = DuckAgent(cfg, actions)
+
+    responses = [
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_v",
+                                "type": "function",
+                                "function": {
+                                    "name": "inspect_scene",
+                                    "arguments": json.dumps({"question": "What is ahead?"}),
+                                },
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "I see a blue ball and a red cone ahead!",
+                    }
+                }
+            ]
+        },
+    ]
+
+    async def fake_call_llm(messages, tools):
+        return responses.pop(0)
+
+    agent._call_llm = fake_call_llm  # type: ignore[method-assign]
+    result = await agent.chat("What do you see?")
+
+    assert result["ok"] is True
+    assert result["tool_events"][0]["name"] == "inspect_scene"
+    assert "blue ball" in result["reply"]

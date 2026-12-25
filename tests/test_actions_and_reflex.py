@@ -1,0 +1,62 @@
+"""Tests for ActionExecutor composite gestures, native modes, and ReflexEngine."""
+
+import pytest
+
+from duckmind.config import MotionConfig, ReflexConfig
+from duckmind.control.actions import ActionExecutor
+from duckmind.control.reflex import ReflexEngine
+from duckmind.control.safety import SafetyController
+from duckmind.robot.mock_robot import MockRobot
+
+
+async def test_composite_shake_head_and_greet():
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, MotionConfig())
+    actions = ActionExecutor(robot, safety)
+
+    res = await actions.execute_sequence([{"action": "shake_head"}, {"action": "greet"}])
+    assert res["ok"] is True
+    logged = [entry["action"] for entry in robot.action_log]
+    assert logged[:4] == ["look_left", "look_right", "look_left", "look_center"]
+    assert "quack" in logged
+
+
+async def test_theremin_and_laser_are_mutually_exclusive():
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, MotionConfig())
+    actions = ActionExecutor(robot, safety)
+
+    await actions.set_mode("theremin", True)
+    assert robot.active_modes["theremin"] is True
+
+    await actions.set_mode("laser_track", True)
+    assert robot.active_modes["laser_track"] is True
+    assert robot.active_modes["theremin"] is False
+
+
+async def test_tof_reflex_triggers_debounces_and_rearms():
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, MotionConfig())
+    reflex = ReflexEngine(robot, safety, ReflexConfig(enabled=True, trigger_m=0.22, release_m=0.30, cooldown_s=0.2))
+
+    # Far away -> no trigger
+    robot.set_hand_near(False)
+    assert await reflex.poll_once() is False
+    assert reflex.trigger_count == 0
+
+    # Hand approaches (14 cm) -> fires immediately
+    robot.set_hand_near(True)
+    assert await reflex.poll_once() is True
+    assert reflex.trigger_count == 1
+
+    # Hand stays near -> disarmed, should not spam
+    assert await reflex.poll_once() is False
+    assert reflex.trigger_count == 1
+
+    # Hand moves away (> 30 cm) -> re-arms
+    robot.set_hand_near(False)
+    assert await reflex.poll_once() is False
+    assert reflex._armed is True

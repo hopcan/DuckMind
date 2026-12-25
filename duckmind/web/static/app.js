@@ -1,0 +1,413 @@
+const I18N = {
+  en: {
+    subtitle: "Nemotron-E4B Planner · Qwen2.5-VL Vision · MicroDuck 0.25.0",
+    stop: "STOP",
+    camera_title: "Robot POV Camera",
+    camera_wait: "Waiting for frames…",
+    camera_placeholder: "Waiting for camera stream…",
+    camera_live: (fps) => `Live · ${fps} fps`,
+    tof_title: "8×8 ToF Depth",
+    tof_offline: "ToF offline",
+    tof_no_target: "No target",
+    tof_nearest: (cm) => `Nearest: ${cm} cm`,
+    native_title: "0.25.0 Native & Reflex",
+    reflex_count: (n) => `Reflex: ${n}`,
+    btn_theremin: "🎵 Theremin",
+    btn_laser: "🔴 Laser Track",
+    btn_flashlight: "🔦 Flashlight",
+    btn_reflex: "✋ Hand Chirp",
+    btn_padd: "🎮 Gamepad (padd)",
+    btn_quack: "🦆 Quack",
+    btn_shake: "↔️ Shake Head",
+    btn_greet: "👋 Greet",
+    btn_mock_hand: "🧪 Mock Hand Near",
+    on: "ON",
+    off: "OFF",
+    paused: "PAUSED",
+    chat_title: "Agent Console",
+    new_chat: "New Chat",
+    new_chat_msg: "Started a new chat session.",
+    welcome: "Hi! I'm DuckMind. Ask me to look around, shake my head, walk, or switch on theremin / laser tracking.",
+    input_placeholder: "Tell DuckMind what to do (English or 中文)…",
+    send: "Send",
+    pill_robot: (connected, name) => `Robot: ${connected ? (name || "connected") : "disconnected"}`,
+    pill_battery: (v) => `Battery: ${v}`,
+    pill_posture: (p, g) => `Posture: ${p} · ${g}`,
+    tool_activity: (n, names) => `Tool activity (${n}): ${names}`,
+    stop_executed: (reason) => `STOP executed (${reason || "stopped"}).`,
+    lang_btn: "中文",
+    chips: {
+      see: { label: "👀 What do you see?", prompt: "What do you see in front of you?" },
+      around: { label: "🧭 Look around", prompt: "Look around and describe the room." },
+      shake: { label: "🦆 Shake & Quack", prompt: "Shake your head and quack!" },
+      walk: { label: "🐾 Walk 2s", prompt: "Walk forward for 2 seconds." },
+      theremin: { label: "🎵 Theremin On", prompt: "Turn on theremin mode." },
+      status: { label: "📊 Status", prompt: "What is your status?" },
+    },
+  },
+  zh: {
+    subtitle: "Nemotron-E4B 规划 · Qwen2.5-VL 视觉 · MicroDuck 0.25.0",
+    stop: "急停 STOP",
+    camera_title: "机器人第一视角",
+    camera_wait: "等待画面…",
+    camera_placeholder: "等待摄像头视频流…",
+    camera_live: (fps) => `实时 · ${fps} fps`,
+    tof_title: "8×8 ToF 深度图",
+    tof_offline: "ToF 未连接",
+    tof_no_target: "无目标",
+    tof_nearest: (cm) => `最近: ${cm} cm`,
+    native_title: "0.25.0 原生与反射",
+    reflex_count: (n) => `反射触发: ${n}`,
+    btn_theremin: "🎵 手距唱歌",
+    btn_laser: "🔴 追激光笔",
+    btn_flashlight: "🔦 补光灯",
+    btn_reflex: "✋ 手近秒叫",
+    btn_padd: "🎮 手柄 (padd)",
+    btn_quack: "🦆 呱呱叫",
+    btn_shake: "↔️ 摇头",
+    btn_greet: "👋 打招呼",
+    btn_mock_hand: "🧪 模拟手靠近",
+    on: "开",
+    off: "关",
+    paused: "已暂停",
+    chat_title: "智能体控制台",
+    new_chat: "新对话",
+    new_chat_msg: "已开启新的对话会话。",
+    welcome: "你好！我是 DuckMind。你可以让我环顾四周、摇头、走路，或者开启手距唱歌（Theremin）和追激光模式。",
+    input_placeholder: "输入指令控制鸭子（支持英文或中文）…",
+    send: "发送",
+    pill_robot: (connected, name) => `机器人: ${connected ? (name || "已连接") : "未连接"}`,
+    pill_battery: (v) => `电量: ${v}`,
+    pill_posture: (p, g) => `姿态: ${p} · ${g}`,
+    tool_activity: (n, names) => `工具调用 (${n}): ${names}`,
+    stop_executed: (reason) => `已执行急停 (${reason || "已停止"})。`,
+    lang_btn: "EN",
+    chips: {
+      see: { label: "👀 前面有什么？", prompt: "What do you see in front of you?" },
+      around: { label: "🧭 环顾四周", prompt: "Look around and describe the room." },
+      shake: { label: "🦆 摇头并叫一声", prompt: "Shake your head and quack!" },
+      walk: { label: "🐾 往前走 2 秒", prompt: "Walk forward for 2 seconds." },
+      theremin: { label: "🎵 开启手距唱歌", prompt: "Turn on theremin mode." },
+      status: { label: "📊 查询状态", prompt: "What is your status?" },
+    },
+  },
+};
+
+function detectInitialLang() {
+  const saved = localStorage.getItem("duckmind_lang");
+  if (saved === "zh" || saved === "en") return saved;
+  return (navigator.language || "").toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+const state = {
+  lang: detectInitialLang(),
+  modes: { theremin: false, laser_track: false, flashlight: false, reflex: false, padd: null },
+  mockHand: false,
+  busy: false,
+  frameCount: 0,
+  lastFpsAt: performance.now(),
+  lastStatus: null,
+};
+
+const el = (id) => document.getElementById(id);
+const t = () => I18N[state.lang];
+
+function applyLanguage() {
+  const dict = t();
+  document.documentElement.lang = state.lang;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    const key = node.dataset.i18n;
+    if (typeof dict[key] === "string") node.textContent = dict[key];
+  });
+  el("chat-input").placeholder = dict.input_placeholder;
+  el("btn-lang").textContent = dict.lang_btn;
+
+  document.querySelectorAll("#quick-chips .chip").forEach((chip) => {
+    const info = dict.chips[chip.dataset.chip];
+    if (info) {
+      chip.textContent = info.label;
+      chip.dataset.prompt = info.prompt;
+    }
+  });
+
+  if (state.lastStatus) {
+    renderStatus(state.lastStatus);
+  }
+}
+
+function initTofGrid() {
+  const grid = el("tof-grid");
+  grid.innerHTML = "";
+  for (let i = 0; i < 64; i++) {
+    const cell = document.createElement("div");
+    cell.className = "tof-cell";
+    cell.textContent = "--";
+    grid.appendChild(cell);
+  }
+}
+
+function tofColor(m) {
+  if (m === null || m === undefined) return "#1b2538";
+  if (m < 0.22) return "#dc2626";
+  if (m < 0.45) return "#ea580c";
+  if (m < 0.90) return "#ca8a04";
+  return "#15803d";
+}
+
+function renderTof(tof) {
+  const dict = t();
+  const cells = el("tof-grid").children;
+  if (!tof || !tof.available || !Array.isArray(tof.zones) || tof.zones.length !== 64) {
+    el("tof-nearest").textContent = dict.tof_offline;
+    return;
+  }
+  const nearest = tof.nearest_m;
+  el("tof-nearest").textContent = nearest != null ? dict.tof_nearest((nearest * 100).toFixed(0)) : dict.tof_no_target;
+  for (let i = 0; i < 64; i++) {
+    const z = tof.zones[i];
+    const d = z && z.kind === "range" ? z.distance_m : null;
+    cells[i].style.background = tofColor(d);
+    cells[i].textContent = d != null ? Math.round(d * 100) : "·";
+  }
+}
+
+function setPill(id, text, ok) {
+  const p = el(id);
+  p.textContent = text;
+  p.classList.remove("ok", "err");
+  if (ok === true) p.classList.add("ok");
+  if (ok === false) p.classList.add("err");
+}
+
+function updateToggleButtons(robot, reflex, isMock) {
+  const dict = t();
+  const nm = robot.native_modes || {};
+  state.modes.theremin = !!nm.theremin;
+  state.modes.laser_track = !!nm.laser_track;
+  state.modes.flashlight = !!nm.flashlight;
+  state.modes.reflex = !!(reflex && reflex.enabled);
+  state.modes.padd = robot.padd_enabled;
+
+  const setBtn = (id, label, active) => {
+    const b = el(id);
+    b.textContent = `${label}: ${active ? dict.on : dict.off}`;
+    b.classList.toggle("active", !!active);
+  };
+  setBtn("btn-theremin", dict.btn_theremin, state.modes.theremin);
+  setBtn("btn-laser", dict.btn_laser, state.modes.laser_track);
+  setBtn("btn-flashlight", dict.btn_flashlight, state.modes.flashlight);
+  setBtn("btn-reflex", dict.btn_reflex, state.modes.reflex);
+
+  const paddBtn = el("btn-padd");
+  const paddState = state.modes.padd === null ? "--" : (state.modes.padd ? dict.on : dict.paused);
+  paddBtn.textContent = `${dict.btn_padd}: ${paddState}`;
+  paddBtn.classList.toggle("active", state.modes.padd === true);
+
+  el("reflex-count").textContent = dict.reflex_count(reflex ? reflex.trigger_count : 0);
+
+  if (isMock) {
+    const mh = el("btn-mock-hand");
+    mh.classList.remove("hidden");
+    state.mockHand = !!robot.hand_near;
+    mh.textContent = `${dict.btn_mock_hand}: ${state.mockHand ? dict.on : dict.off}`;
+    mh.classList.toggle("active", state.mockHand);
+  }
+}
+
+function renderStatus(data) {
+  const dict = t();
+  const r = data.robot || {};
+  const m = data.models || {};
+  setPill("pill-robot", dict.pill_robot(!!r.connected, r.name), !!r.connected);
+  setPill("pill-llm", `LLM: ${m.llm?.model || "?"} ${m.llm?.ready ? "✓" : "✗"}`, !!m.llm?.ready);
+  setPill("pill-vlm", `VLM: ${m.vlm?.model || "off"} ${m.vlm?.ready ? "✓" : "✗"}`, m.vlm?.enabled ? !!m.vlm?.ready : null);
+  setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
+  setPill("pill-posture", dict.pill_posture(r.posture || "--", r.gaze || "--"), null);
+  renderTof(r.tof);
+  updateToggleButtons(r, data.reflex, data.mock);
+}
+
+async function pollStatus() {
+  try {
+    const res = await fetch("/api/status");
+    const data = await res.json();
+    state.lastStatus = data;
+    renderStatus(data);
+  } catch (_) {}
+}
+
+async function sendHeartbeat() {
+  try {
+    await fetch("/api/heartbeat", { method: "POST" });
+  } catch (_) {}
+}
+
+async function pollCamera() {
+  try {
+    const res = await fetch(`/api/camera/frame?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const img = el("camera-img");
+    const oldUrl = img.dataset.blobUrl;
+    const url = URL.createObjectURL(blob);
+    img.src = url;
+    img.dataset.blobUrl = url;
+    img.classList.add("live");
+    el("camera-placeholder").style.display = "none";
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+
+    state.frameCount++;
+    const now = performance.now();
+    if (now - state.lastFpsAt >= 2000) {
+      const fps = ((state.frameCount * 1000) / (now - state.lastFpsAt)).toFixed(1);
+      el("camera-meta").textContent = t().camera_live(fps);
+      state.frameCount = 0;
+      state.lastFpsAt = now;
+    }
+  } catch (_) {}
+}
+
+function appendMessage(role, text, toolEvents = []) {
+  const log = el("chat-log");
+  const wrap = document.createElement("div");
+  wrap.className = `msg ${role}`;
+
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  bubble.textContent = text;
+  wrap.appendChild(bubble);
+
+  if (toolEvents && toolEvents.length > 0) {
+    const details = document.createElement("details");
+    details.className = "tools";
+    const summary = document.createElement("summary");
+    summary.textContent = t().tool_activity(toolEvents.length, toolEvents.map((e) => e.name).join(", "));
+    details.appendChild(summary);
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify(toolEvents, null, 2);
+    details.appendChild(pre);
+    wrap.appendChild(details);
+  }
+
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function sendPrompt(message) {
+  const text = message.trim();
+  if (!text || state.busy) return;
+  state.busy = true;
+  el("btn-send").disabled = true;
+  appendMessage("user", text);
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      appendMessage("assistant", `Error: ${data.detail || res.statusText}`);
+    } else {
+      appendMessage("assistant", data.reply, data.tool_events);
+    }
+  } catch (err) {
+    appendMessage("assistant", `Request failed: ${err.message}`);
+  } finally {
+    state.busy = false;
+    el("btn-send").disabled = false;
+    pollStatus();
+  }
+}
+
+async function toggleMode(mode, enabled) {
+  try {
+    const res = await fetch("/api/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, enabled }),
+    });
+    const data = await res.json();
+    if (!res.ok) appendMessage("assistant", `Mode error (${mode}): ${data.detail || res.statusText}`);
+    pollStatus();
+  } catch (err) {
+    appendMessage("assistant", `Mode request failed: ${err.message}`);
+  }
+}
+
+async function quickAction(action) {
+  try {
+    const res = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = await res.json();
+    if (!res.ok) appendMessage("assistant", `Action error: ${data.detail || res.statusText}`);
+    pollStatus();
+  } catch (err) {
+    appendMessage("assistant", `Action failed: ${err.message}`);
+  }
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  initTofGrid();
+  applyLanguage();
+
+  el("btn-lang").addEventListener("click", () => {
+    state.lang = state.lang === "zh" ? "en" : "zh";
+    localStorage.setItem("duckmind_lang", state.lang);
+    applyLanguage();
+  });
+
+  el("chat-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const input = el("chat-input");
+    const val = input.value;
+    input.value = "";
+    sendPrompt(val);
+  });
+
+  document.querySelectorAll("#quick-chips .chip").forEach((chip) => {
+    chip.addEventListener("click", () => sendPrompt(chip.dataset.prompt));
+  });
+
+  el("btn-stop").addEventListener("click", async () => {
+    const res = await fetch("/api/stop", { method: "POST" });
+    const data = await res.json();
+    appendMessage("assistant", t().stop_executed(data.reason));
+    pollStatus();
+  });
+
+  el("btn-reset").addEventListener("click", async () => {
+    await fetch("/api/chat/reset", { method: "POST" });
+    el("chat-log").innerHTML = "";
+    appendMessage("assistant", t().new_chat_msg);
+  });
+
+  el("btn-theremin").addEventListener("click", () => toggleMode("theremin", !state.modes.theremin));
+  el("btn-laser").addEventListener("click", () => toggleMode("laser_track", !state.modes.laser_track));
+  el("btn-flashlight").addEventListener("click", () => toggleMode("flashlight", !state.modes.flashlight));
+  el("btn-reflex").addEventListener("click", () => toggleMode("reflex", !state.modes.reflex));
+  el("btn-padd").addEventListener("click", () => toggleMode("padd", !(state.modes.padd === true)));
+
+  el("btn-quack").addEventListener("click", () => toggleMode("quack", true));
+  el("btn-shake").addEventListener("click", () => quickAction("shake_head"));
+  el("btn-greet").addEventListener("click", () => quickAction("greet"));
+
+  el("btn-mock-hand").addEventListener("click", async () => {
+    await fetch("/api/mock/hand", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ near: !state.mockHand }),
+    });
+    pollStatus();
+  });
+
+  sendHeartbeat();
+  pollStatus();
+  pollCamera();
+  setInterval(sendHeartbeat, 1000);
+  setInterval(pollStatus, 800);
+  setInterval(pollCamera, 350);
+});
