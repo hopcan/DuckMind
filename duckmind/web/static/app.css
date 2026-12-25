@@ -32,7 +32,7 @@ body {
   flex-wrap: wrap;
 }
 .brand { display: flex; align-items: center; gap: 10px; }
-.logo { font-size: 28px; }
+.logo-img { width: 40px; height: 40px; object-fit: contain; display: block; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35)); }
 .brand h1 { font-size: 18px; font-weight: 700; }
 .subtitle { font-size: 12px; color: var(--muted); }
 
