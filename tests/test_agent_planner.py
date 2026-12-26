@@ -213,7 +213,7 @@ async def test_approach_target_reverses_turn_when_overshot():
 
     assert res["arrived"] is True
     assert res["trace"][0]["moves"][0].startswith("turn_right(")
-    assert res["trace"][1]["moves"] == ["turn_left(1.2s)"]
+    assert res["trace"][1]["moves"][0].startswith("turn_left(")
     assert res["trace"][2]["moves"] == []
 
 

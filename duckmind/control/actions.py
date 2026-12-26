@@ -438,22 +438,32 @@ class ActionExecutor:
                         last_step_was_close_forward = False
                         head_pitch = 0.0
                         lost_count += 1
-                        if lost_count >= 3:
+                        if lost_count >= 4:
                             stop_reason = f"Lost sight of '{target}'"
                             log.info("approach_target('%s') step %d/%d: target lost", target, step, steps_cap)
                             trace.append(step_log)
                             break
-                        # If the previous turn overshot and hid the target, reverse direction to find it again.
+                        # If the previous turn overshot and hid the target, reverse direction with an expanding gentle sweep.
                         if last_turn_dir is not None:
                             search_side = "right" if last_turn_dir == "left" else "left"
                         else:
                             search_side = last_side
                         search_act = "turn_left" if search_side == "left" else "turn_right"
+                        search_dur = round(min(1.2, 0.55 + 0.25 * (lost_count - 1)), 2)
+                        search_vyaw = (1.0 if search_side == "left" else -1.0) * round(0.75 * self.safety.motion_cfg.turn_speed_radps, 3)
                         last_turn_dir = search_side
                         aligning = True
-                        step_log["moves"].append(f"{search_act}(1.2s)")
-                        log.info("approach_target('%s') step %d/%d: not visible -> %s(1.2s)", target, step, steps_cap, search_act)
-                        await self.safety.run_timed_motion(search_act, 1.2)
+                        step_log["moves"].append(f"{search_act}(vyaw={search_vyaw}, {search_dur}s)")
+                        log.info(
+                            "approach_target('%s') step %d/%d: not visible -> %s(vyaw=%.2f, %.2fs)",
+                            target,
+                            step,
+                            steps_cap,
+                            search_act,
+                            search_vyaw,
+                            search_dur,
+                        )
+                        await self.safety.run_timed_velocity(0.0, search_vyaw, search_dur, label=search_act)
                         await asyncio.sleep(0.5)
                         trace.append(step_log)
                         continue
@@ -482,8 +492,8 @@ class ActionExecutor:
                         sign = 1.0 if offset > 0 else -1.0
                         lbl = "turn_left" if sign > 0 else "turn_right"
                         vx = 0.0
-                        vyaw = sign * turn
-                        dur = min(1.20, 0.55 + 0.65 * err)
+                        vyaw = sign * turn * 0.70
+                        dur = min(0.85, 0.40 + 0.45 * err)
                     else:
                         lbl = "forward"
                         vx = fwd
