@@ -21,7 +21,7 @@ def build_tool_schemas(*, vision_enabled: bool, max_motion_seconds: float = 5.0)
                 "name": "robot_sequence",
                 "description": (
                     "Execute 1 to 4 ordered physical actions on the duck. "
-                    "Use `wake` to home/enable motors and stand up from rest, `relax` to release motor power, "
+                    "Use `wake` to init/home motors, `hold` to pause walking while holding the pose, `relax` to cut motor power, "
                     "`shake_head`, `nod`, `greet` for expressive gestures; `chirp` or `quack` for sounds; "
                     "`stand`/`sit` for posture; `look_*` for head direction; and `forward`/`back`/`turn_left`/`turn_right` "
                     f"with optional `duration_seconds` (0 < s <= {max_motion_seconds:g}) for movement. "
@@ -41,6 +41,7 @@ def build_tool_schemas(*, vision_enabled: bool, max_motion_seconds: float = 5.0)
                                         "type": "string",
                                         "enum": [
                                             "wake",
+                                            "hold",
                                             "relax",
                                             "stand",
                                             "sit",

@@ -22,8 +22,9 @@ const I18N = {
     btn_flashlight: "🔦 Flashlight",
     btn_reflex: "✋ Hand Chirp",
     btn_padd: "🎮 Gamepad (padd)",
-    btn_wake: "⚡ Wake (Enable)",
+    btn_wake: "⚡ Wake (Init)",
     btn_stand: "🧍 Stand (Walk)",
+    btn_hold: "🧊 Hold Pose",
     btn_sit: "🪑 Sit",
     btn_relax: "💤 Relax Motors",
     btn_quack: "🦆 Quack",
@@ -81,10 +82,11 @@ const I18N = {
     btn_flashlight: "🔦 补光灯",
     btn_reflex: "✋ 手近秒叫",
     btn_padd: "🎮 手柄 (padd)",
-    btn_wake: "⚡ 唤醒使能",
+    btn_wake: "⚡ 唤醒初始化",
     btn_stand: "🧍 站立 (Walk)",
+    btn_hold: "🧊 保持姿态",
     btn_sit: "🪑 坐下",
-    btn_relax: "💤 放松电机",
+    btn_relax: "💤 放松断电",
     btn_quack: "🦆 呱呱叫",
     btn_shake: "↔️ 摇头",
     btn_greet: "👋 打招呼",
@@ -508,6 +510,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   el("btn-wake").addEventListener("click", () => quickAction("wake", "btn-wake", t().btn_wake));
   el("btn-stand").addEventListener("click", () => quickAction("stand", "btn-stand", t().btn_stand));
+  el("btn-hold").addEventListener("click", () => quickAction("hold", "btn-hold", t().btn_hold));
   el("btn-sit").addEventListener("click", () => quickAction("sit", "btn-sit", t().btn_sit));
   el("btn-relax").addEventListener("click", () => quickAction("relax", "btn-relax", t().btn_relax));
   el("btn-quack").addEventListener("click", () => toggleMode("quack", true, "btn-quack", t().btn_quack));

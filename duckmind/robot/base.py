@@ -62,7 +62,11 @@ class RobotBackend(ABC):
 
     @abstractmethod
     async def wake(self) -> dict[str, Any]:
-        """Home (robot.init) and enable (robot.enable) motors so the duck stands ready."""
+        """Home (robot.init) motors to the held pose."""
+
+    @abstractmethod
+    async def hold(self) -> dict[str, Any]:
+        """Pause the active policy while holding the current stiff pose (robot.enable off)."""
 
     @abstractmethod
     async def relax(self) -> dict[str, Any]:

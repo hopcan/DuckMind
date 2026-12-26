@@ -169,6 +169,14 @@ class MockRobot(RobotBackend):
         self.action_log.append({"action": "wake", "steps": steps, "t": time.monotonic()})
         return {"accepted": True, "steps": steps, "homed": True, "enabled": self.enabled, "policy": self.policy}
 
+    async def hold(self) -> dict[str, Any]:
+        await self.stop()
+        self.homed = True
+        self.enabled = False
+        self.policy = "held"
+        self.action_log.append({"action": "hold", "t": time.monotonic()})
+        return {"accepted": True, "enabled": False, "policy": "held"}
+
     async def relax(self) -> dict[str, Any]:
         await self.stop()
         self.homed = False

@@ -44,6 +44,12 @@ async def test_stand_enters_walk_policy_and_wake_enables_only():
     assert robot.posture == "standing"
     assert robot.policy == "walk"
 
+    res_hold = await actions.execute_sequence([{"action": "hold"}])
+    assert res_hold["ok"] is True
+    assert robot.homed is True
+    assert robot.enabled is False
+    assert robot.policy == "held"
+
     res_relax = await actions.execute_sequence([{"action": "relax"}])
     assert res_relax["ok"] is True
     assert robot.homed is False

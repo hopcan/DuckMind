@@ -16,7 +16,7 @@ ALL_SEQUENCE_ACTIONS = (
     TIMED_ACTIONS
     | set(LOOK_ACTIONS)
     | COMPOSITE_ACTIONS
-    | {"wake", "relax", "stand", "sit", "chirp", "quack", "stop"}
+    | {"wake", "hold", "relax", "stand", "sit", "chirp", "quack", "stop"}
 )
 
 
@@ -81,6 +81,11 @@ class ActionExecutor:
             await self.safety.disable_conflicting_modes()
             res = await self.robot.wake()
             return {"ok": True, "action": "wake", **res}
+
+        if action == "hold":
+            await self.safety.disable_conflicting_modes()
+            res = await self.robot.hold()
+            return {"ok": True, "action": "hold", **res}
 
         if action == "relax":
             await self.safety.disable_conflicting_modes()
