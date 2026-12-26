@@ -31,12 +31,14 @@ PORT="${DUCKMIND_PORT:-8765}"
 HOTSPOT_SSID="${DUCKMIND_HOTSPOT_SSID:-ThorDuck}"
 HOTSPOT_PASS="${DUCKMIND_HOTSPOT_PASS:-12345678}"
 HOTSPOT_IP="${DUCKMIND_HOTSPOT_IP:-10.42.0.1}"
+HOTSPOT_NO_WAIT=0
 EXTRA_ARGS=()
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --duck-ip) MODE="lan"; DUCK_IP="$2"; shift 2 ;;
         --hotspot) MODE="hotspot"; shift ;;
+        --no-wait) HOTSPOT_NO_WAIT=1; shift ;;
         --mock) MODE="mock"; shift ;;
         --serial) SERIAL="$2"; shift 2 ;;
         --port) PORT="$2"; shift 2 ;;
@@ -59,7 +61,7 @@ if [[ "$MODE" == "hotspot" ]]; then
         nmcli connection up Hotspot 2>/dev/null || \
         nmcli device wifi hotspot ssid "$HOTSPOT_SSID" password "$HOTSPOT_PASS"
     fi
-    echo "[DuckMind] Waiting for Microduck on hotspot subnet (10.42.0.0/24)..."
+    echo "[DuckMind] Scanning hotspot subnet (10.42.0.0/24) for Microduck..."
     while [[ -z "$DUCK_IP" ]]; do
         for ip in $(ip neigh show | awk '/^10\.42\.0\./ {print $1}'); do
             if ssh -o BatchMode=yes -o ConnectTimeout=2 -o StrictHostKeyChecking=accept-new "${SSH_USER}@${ip}" "true" 2>/dev/null; then
@@ -67,9 +69,17 @@ if [[ "$MODE" == "hotspot" ]]; then
                 break
             fi
         done
-        [[ -n "$DUCK_IP" ]] || sleep 3
+        if [[ -n "$DUCK_IP" ]]; then
+            echo "[DuckMind] Discovered duck at $DUCK_IP"
+            break
+        fi
+        if [[ "$HOTSPOT_NO_WAIT" -eq 1 ]]; then
+            DUCK_IP="${DUCKMIND_DUCK_IP:-10.42.0.2}"
+            echo "[DuckMind] Duck not connected yet; starting dashboard immediately (placeholder IP: $DUCK_IP — auto-reconnect/IP box ready)."
+            break
+        fi
+        sleep 3
     done
-    echo "[DuckMind] Discovered duck at $DUCK_IP"
 fi
 
 echo "[DuckMind] Launching against duck $DUCK_IP (serial=$SERIAL) on http://127.0.0.1:${PORT}/"

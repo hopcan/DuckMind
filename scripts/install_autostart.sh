@@ -25,9 +25,9 @@ cat >"$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=DuckMind Kiosk
-Comment=Start ThorDuck hotspot, connect MicroDuck, and open web dashboard
-Exec=/usr/bin/env bash ${REPO_DIR}/scripts/start_kiosk.sh
-Terminal=false
+Comment=Start ThorDuck hotspot, launch DuckMind in a terminal, and open web dashboard
+Exec=/usr/bin/env bash -lc '${REPO_DIR}/scripts/start_kiosk.sh; echo ""; read -r -p "DuckMind exited. Press Enter to close..."'
+Terminal=true
 X-GNOME-Autostart-enabled=true
 X-GNOME-Autostart-Delay=5
 EOF

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# All-in-one Jetson AGX Thor launcher:
+# All-in-one Jetson AGX Thor launcher (visible terminal + instant web dashboard):
 #   1. Starts Wi-Fi hotspot (ThorDuck / 12345678 / 10.42.0.1)
-#   2. Runs scripts/run_thor.sh --hotspot (waits for duck and starts DuckMind)
-#   3. Opens the web dashboard in a browser once ready
+#   2. Opens the web dashboard in a browser as soon as the server responds
+#      (does NOT block waiting for the duck to connect first)
+#   3. Runs scripts/run_thor.sh --hotspot --no-wait in the foreground so live logs are visible
 #
 # Usage:
 #   bash scripts/start_kiosk.sh
-#   DUCKMIND_PORT=8765 DUCKMIND_HOTSPOT_SSID=ThorDuck DUCKMIND_HOTSPOT_PASS=12345678 bash scripts/start_kiosk.sh
 
 REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$REPO_DIR"
@@ -42,9 +42,15 @@ ensure_hotspot() {
     fi
     echo "[start_kiosk] Starting Wi-Fi hotspot '${HOTSPOT_SSID}' (${HOTSPOT_IP})..."
     if nmcli -t -f NAME connection show | grep -qx "Hotspot"; then
-        run_nmcli connection up Hotspot
+        run_nmcli connection up Hotspot || true
     else
-        run_nmcli device wifi hotspot ifname "$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')" ssid "$HOTSPOT_SSID" password "$HOTSPOT_PASS"
+        local wifi_if
+        wifi_if=$(nmcli -t -f DEVICE,TYPE device | awk -F: '$2=="wifi"{print $1; exit}')
+        if [[ -n "$wifi_if" ]]; then
+            run_nmcli device wifi hotspot ifname "$wifi_if" ssid "$HOTSPOT_SSID" password "$HOTSPOT_PASS" || true
+        else
+            echo "[start_kiosk] WARNING: No Wi-Fi interface found for hotspot."
+        fi
     fi
 }
 
@@ -72,35 +78,17 @@ pkill -f "python.*duckmind" 2>/dev/null || true
 
 ensure_hotspot
 
-# Ensure hotspot stays up cleanly when this launcher exits
-RUN_PID=""
-cleanup() {
-    if [[ -n "$RUN_PID" ]] && kill -0 "$RUN_PID" 2>/dev/null; then
-        kill "$RUN_PID" 2>/dev/null || true
-        wait "$RUN_PID" 2>/dev/null || true
-    fi
-}
-trap cleanup INT TERM
+# Background helper: open the browser right away once HTTP server is listening
+(
+    for _ in $(seq 1 60); do
+        if curl -sf --noproxy '*' "http://127.0.0.1:${PORT}/api/status" >/dev/null 2>&1; then
+            open_browser
+            exit 0
+        fi
+        sleep 1
+    done
+) &
 
-echo "[start_kiosk] Starting DuckMind in hotspot mode (log: $LOG_FILE)..."
-bash "$REPO_DIR/scripts/run_thor.sh" --hotspot --port "$PORT" >"$LOG_FILE" 2>&1 &
-RUN_PID=$!
-
-# Wait for HTTP dashboard to come up (note: run_thor.sh waits for duck first)
-echo "[start_kiosk] Waiting for duck & DuckMind dashboard at $URL ..."
-for _ in $(seq 1 180); do
-    if ! kill -0 "$RUN_PID" 2>/dev/null; then
-        echo "[start_kiosk] DuckMind exited early. Last log lines:" >&2
-        tail -n 30 "$LOG_FILE" >&2 || true
-        exit 1
-    fi
-    if curl -sf --noproxy '*' "http://127.0.0.1:${PORT}/api/status" >/dev/null 2>&1; then
-        echo "[start_kiosk] DuckMind is ready!"
-        open_browser
-        break
-    fi
-    sleep 2
-done
-
-# Keep foreground alive so Ctrl-C stops DuckMind cleanly
-wait "$RUN_PID"
+echo "[start_kiosk] Starting DuckMind in foreground (also logged to $LOG_FILE)..."
+echo "[start_kiosk] Web dashboard: $URL"
+bash "$REPO_DIR/scripts/run_thor.sh" --hotspot --no-wait --port "$PORT" 2>&1 | tee "$LOG_FILE"
