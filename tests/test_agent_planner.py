@@ -122,3 +122,38 @@ async def test_agent_inspect_scene_uses_vlm():
     assert result["ok"] is True
     assert result["tool_events"][0]["name"] == "inspect_scene"
     assert "blue ball" in result["reply"]
+
+
+async def test_agent_parses_fallback_xml_tool_call():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+    actions = ActionExecutor(robot, safety, vision=StubVision())  # type: ignore[arg-type]
+    agent = DuckAgent(cfg, actions)
+
+    xml_reply = (
+        "<tool_call>\n"
+        "<function=robot_sequence>\n"
+        "<parameter=actions>\n"
+        '[{"action": "forward", "duration_seconds": 0.3}]\n'
+        "</parameter>\n"
+        "</function>\n"
+        "</tool_call>"
+    )
+    responses = [
+        {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": xml_reply}}]},
+        {"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Walked forward!"}}]},
+    ]
+
+    async def fake_call_llm(messages, tools):
+        return responses.pop(0)
+
+    agent._call_llm = fake_call_llm  # type: ignore[method-assign]
+    result = await agent.chat("walk forward for 2s")
+
+    assert result["ok"] is True
+    assert len(result["tool_events"]) == 1
+    assert result["tool_events"][0]["name"] == "robot_sequence"
+    assert result["tool_events"][0]["ok"] is True
+    assert "Walked forward" in result["reply"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -14,6 +15,56 @@ from ..control.actions import ActionExecutor
 from .tools import build_tool_schemas
 
 log = logging.getLogger(__name__)
+
+_TOOL_CALL_TAG_RE = re.compile(r"<tool_call>\s*(.*?)\s*</tool_call>", re.DOTALL | re.IGNORECASE)
+_XML_FUNC_RE = re.compile(r"<function=([a-zA-Z0-9_]+)>\s*(.*?)\s*</function>", re.DOTALL)
+_XML_PARAM_RE = re.compile(r"<parameter=([a-zA-Z0-9_]+)>\s*(.*?)\s*</parameter>", re.DOTALL)
+
+
+def _extract_fallback_tool_calls(content: str) -> list[dict[str, Any]]:
+    """Fallback parser if llama-server emits raw <tool_call> XML/JSON inside content."""
+    if "<tool_call>" not in content.lower():
+        return []
+    calls: list[dict[str, Any]] = []
+    for idx, block in enumerate(_TOOL_CALL_TAG_RE.findall(content), start=1):
+        block = block.strip()
+        # 1) Nemotron / Qwen3 XML: <function=name><parameter=k>v</parameter></function>
+        m_fn = _XML_FUNC_RE.search(block)
+        if m_fn:
+            fn_name = m_fn.group(1).strip()
+            body = m_fn.group(2)
+            args: dict[str, Any] = {}
+            for pname, pval in _XML_PARAM_RE.findall(body):
+                raw = pval.strip()
+                try:
+                    args[pname.strip()] = json.loads(raw)
+                except Exception:
+                    args[pname.strip()] = raw
+            calls.append(
+                {
+                    "id": f"fallback_{idx}",
+                    "type": "function",
+                    "function": {"name": fn_name, "arguments": json.dumps(args, ensure_ascii=False)},
+                }
+            )
+            continue
+        # 2) Hermes / Qwen2.5 JSON inside <tool_call>...</tool_call>
+        try:
+            obj = json.loads(block)
+            if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+                fn_args = obj.get("arguments", {})
+                if not isinstance(fn_args, str):
+                    fn_args = json.dumps(fn_args, ensure_ascii=False)
+                calls.append(
+                    {
+                        "id": f"fallback_{idx}",
+                        "type": "function",
+                        "function": {"name": obj["name"], "arguments": fn_args},
+                    }
+                )
+        except Exception:
+            continue
+    return calls
 
 
 class DuckAgent:
@@ -97,12 +148,28 @@ class DuckAgent:
 
         final_reply = ""
         try:
-            for _ in range(self.config.agent.max_iterations):
+            for turn in range(self.config.agent.max_iterations):
                 data = await self._call_llm(messages, tools)
                 choice = (data.get("choices") or [{}])[0]
+                finish_reason = choice.get("finish_reason")
                 assistant_msg = choice.get("message") or {}
                 tool_calls = assistant_msg.get("tool_calls") or []
                 content = (assistant_msg.get("content") or "").strip()
+
+                if not tool_calls and content:
+                    fallback_calls = _extract_fallback_tool_calls(content)
+                    if fallback_calls:
+                        log.info("Parsed %d fallback <tool_call> block(s) from content", len(fallback_calls))
+                        tool_calls = fallback_calls
+                        content = ""
+
+                log.info(
+                    "LLM turn %d: finish=%s tool_calls=%d content=%r",
+                    turn + 1,
+                    finish_reason,
+                    len(tool_calls),
+                    content[:160],
+                )
 
                 if not tool_calls:
                     final_reply = content or "Done!"

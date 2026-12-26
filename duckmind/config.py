@@ -19,7 +19,7 @@ class LlmConfig(BaseModel):
     api_key_env: str | None = None
     context: int = Field(default=65536, ge=2048)
     max_tokens: int = Field(default=512, ge=32, le=4096)
-    temperature: float = Field(default=0.6, ge=0.0, le=2.0)
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     top_p: float = Field(default=0.95, ge=0.0, le=1.0)
     thinking: bool = False
     timeout_s: float = Field(default=90.0, gt=0)
