@@ -365,7 +365,7 @@ class ActionExecutor:
                     size_arrived = visible and (h >= 0.38 or area >= 0.16)
                     tof_arrived = visible and (tof_cm is not None and tof_cm <= 25.0)
                     is_arrived = bottom_arrived or size_arrived or tof_arrived
-                    is_near = visible and ((y2 >= 0.72) or (h >= 0.18))
+                    is_near = visible and ((y2 >= 0.72 and h >= 0.10) or (h >= 0.18))
                     # Slightly pitch head down while near so a floor ball stays visible longer
                     head_pitch = 0.25 if is_near else 0.0
 
@@ -536,7 +536,9 @@ class ActionExecutor:
                             braked_early = True
                             break
 
-                    last_step_was_close_forward = moved_forward and is_near
+                    # Only treat a subsequent disappearance as "rolled under beak" when we were genuinely close
+                    really_close = (y2 >= 0.85 and h >= 0.12) or (h >= 0.22) or (tof_cm is not None and tof_cm <= 35.0)
+                    last_step_was_close_forward = moved_forward and really_close
                     trace.append(step_log)
                     if braked_early or stop_reason == "Cancelled by Stop":
                         break

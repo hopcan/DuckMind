@@ -245,7 +245,7 @@ async def test_approach_target_stops_at_bottom_border_or_under_beak():
     class UnderBeakVision:
         def __init__(self):
             self.replies = [
-                '{"visible": true, "bbox_2d": [0.40, 0.58, 0.60, 0.78], "note": "close"}',
+                '{"visible": true, "bbox_2d": [0.38, 0.68, 0.62, 0.90], "note": "close"}',
                 '{"visible": false, "bbox_2d": null, "note": "below frame"}',
             ]
 
