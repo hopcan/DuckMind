@@ -126,7 +126,7 @@ class DuckAgent:
         if name == "approach_target":
             return await self.actions.approach_target(
                 str(args["target"]),
-                max_steps=int(args.get("max_steps", 6)),
+                max_steps=int(args.get("max_steps", 10)),
             )
         raise ValueError(f"Unknown tool: {name!r}")
 

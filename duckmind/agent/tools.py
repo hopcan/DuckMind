@@ -169,8 +169,8 @@ def build_tool_schemas(*, vision_enabled: bool, max_motion_seconds: float = 5.0)
                                 "max_steps": {
                                     "type": "integer",
                                     "minimum": 1,
-                                    "maximum": 10,
-                                    "description": "Maximum look-align-walk iterations (default 6).",
+                                    "maximum": 15,
+                                    "description": "Maximum look-align-walk iterations (default 10).",
                                 },
                             },
                             "required": ["target"],

@@ -247,11 +247,11 @@ class ActionExecutor:
                 await self.robot.look("center")
         return {"ok": True, "target": target, "found": found_at is not None, "direction": found_at, "observations": observations}
 
-    async def approach_target(self, target: str, max_steps: int = 6) -> dict[str, Any]:
+    async def approach_target(self, target: str, max_steps: int = 10) -> dict[str, Any]:
         """Closed-loop visual servoing: look -> align left/right -> walk a short step -> repeat."""
         if not self.vision:
             raise RuntimeError("Vision client is not configured.")
-        steps_cap = max(1, min(int(max_steps), 10))
+        steps_cap = max(1, min(int(max_steps), 15))
         st = self.robot.status()
         control_mode = st.get("control_mode")
         if control_mode and control_mode != "walk":
@@ -273,7 +273,7 @@ class ActionExecutor:
             'Reply with ONLY ONE JSON object (no markdown): '
             '{"visible": true/false, "horizontal": "left"|"slight_left"|"center"|"slight_right"|"right"|"none", '
             '"distance": "arrived"|"near"|"far"|"none", "note": "short reason"}.\n'
-            f"Use \"arrived\" only if '{target}' is very close right in front of the robot (<30 cm or filling the lower-center frame)."
+            f"Use \"arrived\" when '{target}' is right in front of the robot (within ~35 cm, or large in the lower-center of the frame)."
         )
 
         async with self.safety.lock:
@@ -327,9 +327,9 @@ class ActionExecutor:
                         trace.append(step_log)
                         break
                     search_act = "turn_left" if last_side == "left" else "turn_right"
-                    step_log["moves"].append(f"{search_act}(0.55s)")
-                    log.info("approach_target('%s') step %d/%d: not visible -> %s(0.55s)", target, step, steps_cap, search_act)
-                    await self.safety.run_timed_motion(search_act, 0.55)
+                    step_log["moves"].append(f"{search_act}(1.0s)")
+                    log.info("approach_target('%s') step %d/%d: not visible -> %s(1.0s)", target, step, steps_cap, search_act)
+                    await self.safety.run_timed_motion(search_act, 1.0)
                     await asyncio.sleep(0.25)
                     trace.append(step_log)
                     continue
@@ -342,17 +342,17 @@ class ActionExecutor:
 
                 planned: list[tuple[str, float]] = []
                 if horiz == "left":
-                    planned.append(("turn_left", 0.6))
+                    planned.append(("turn_left", 1.1))
                 elif horiz == "right":
-                    planned.append(("turn_right", 0.6))
+                    planned.append(("turn_right", 1.1))
                 elif horiz == "slight_left":
-                    planned.append(("turn_left", 0.35))
-                    planned.append(("forward", 0.55 if dist == "near" else 0.85))
+                    planned.append(("turn_left", 0.65))
+                    planned.append(("forward", 0.65 if dist == "near" else 1.0))
                 elif horiz == "slight_right":
-                    planned.append(("turn_right", 0.35))
-                    planned.append(("forward", 0.55 if dist == "near" else 0.85))
+                    planned.append(("turn_right", 0.65))
+                    planned.append(("forward", 0.65 if dist == "near" else 1.0))
                 else:
-                    planned.append(("forward", 0.55 if dist == "near" else 1.0))
+                    planned.append(("forward", 0.7 if dist == "near" else 1.25))
 
                 step_log["moves"] = [f"{a}({d}s)" for a, d in planned]
                 log.info(
