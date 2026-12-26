@@ -184,3 +184,29 @@ async def test_approach_target_visual_servo_aligns_and_arrives():
     assert res["trace"][0]["moves"] == ["arc_left(1.5s)"]
     assert res["trace"][1]["moves"] == ["forward(0.7s)"]
     assert res["trace"][2]["moves"] == []
+
+
+async def test_approach_target_reverses_turn_when_overshot():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+
+    class OvershootVision:
+        def __init__(self):
+            self.replies = [
+                '{"visible": true, "horizontal": "right", "distance": "near", "note": "on right"}',
+                '{"visible": false, "horizontal": "none", "distance": "none", "note": "overshot right"}',
+                '{"visible": true, "horizontal": "center", "distance": "arrived", "note": "found back"}',
+            ]
+
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
+
+    actions = ActionExecutor(robot, safety, vision=OvershootVision())  # type: ignore[arg-type]
+    res = await actions.approach_target("orange ball", max_steps=5)
+
+    assert res["arrived"] is True
+    assert res["trace"][0]["moves"] == ["turn_right(1.5s)"]
+    assert res["trace"][1]["moves"] == ["turn_left(1.5s)"]
+    assert res["trace"][2]["moves"] == []

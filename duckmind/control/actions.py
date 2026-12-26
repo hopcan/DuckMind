@@ -267,6 +267,7 @@ class ActionExecutor:
         stop_reason = "Reached max steps"
         lost_count = 0
         last_side = "left"
+        last_turn_dir: str | None = None
 
         prompt = (
             f"Locate '{target}' in this robot camera image.\n"
@@ -321,15 +322,21 @@ class ActionExecutor:
 
                 if not visible:
                     lost_count += 1
-                    if lost_count >= 2:
+                    if lost_count >= 3:
                         stop_reason = f"Lost sight of '{target}'"
                         log.info("approach_target('%s') step %d/%d: target lost", target, step, steps_cap)
                         trace.append(step_log)
                         break
-                    search_act = "turn_left" if last_side == "left" else "turn_right"
-                    step_log["moves"].append(f"{search_act}(2.0s)")
-                    log.info("approach_target('%s') step %d/%d: not visible -> %s(2.0s)", target, step, steps_cap, search_act)
-                    await self.safety.run_timed_motion(search_act, 2.0)
+                    # If the previous turn overshot and hid the target, reverse direction to find it again.
+                    if last_turn_dir is not None:
+                        search_side = "right" if last_turn_dir == "left" else "left"
+                    else:
+                        search_side = last_side
+                    search_act = "turn_left" if search_side == "left" else "turn_right"
+                    last_turn_dir = search_side
+                    step_log["moves"].append(f"{search_act}(1.5s)")
+                    log.info("approach_target('%s') step %d/%d: not visible -> %s(1.5s)", target, step, steps_cap, search_act)
+                    await self.safety.run_timed_motion(search_act, 1.5)
                     await asyncio.sleep(0.25)
                     trace.append(step_log)
                     continue
@@ -345,12 +352,12 @@ class ActionExecutor:
                 planned: list[tuple[str, float, float, float]] = []
                 if horiz == "left":
                     if dist == "near":
-                        planned.append(("turn_left", 0.0, turn, 2.0))
+                        planned.append(("turn_left", 0.0, turn, 1.5))
                     else:
                         planned.append(("arc_left", 0.45 * fwd, turn, 1.5))
                 elif horiz == "right":
                     if dist == "near":
-                        planned.append(("turn_right", 0.0, -turn, 2.0))
+                        planned.append(("turn_right", 0.0, -turn, 1.5))
                     else:
                         planned.append(("arc_right", 0.45 * fwd, -turn, 1.5))
                 elif horiz == "slight_left":
@@ -377,6 +384,10 @@ class ActionExecutor:
                     if self.safety.is_cancelled():
                         stop_reason = "Cancelled by Stop"
                         break
+                    if vyaw > 0:
+                        last_turn_dir = "left"
+                    elif vyaw < 0:
+                        last_turn_dir = "right"
                     mres = await self.safety.run_timed_velocity(vx, vyaw, dur, label=lbl)
                     if mres.get("stopped_early"):
                         early = str(mres["stopped_early"])
