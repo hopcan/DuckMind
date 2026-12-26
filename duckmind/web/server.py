@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 import asyncio
 import logging
 from pathlib import Path
+import subprocess
 import time
 from typing import Any
 
@@ -29,6 +30,60 @@ from ..robot.physical_robot import PhysicalRobot
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _discover_hotspot_duck_sync(ssh_user: str, subnet_prefix: str = "10.42.0.", host_ip: str = "10.42.0.1") -> str | None:
+    """Scan ARP neighbors and dnsmasq leases on the Thor hotspot subnet for a reachable duck."""
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def _add(ip: str) -> None:
+        ip = ip.strip()
+        if ip.startswith(subnet_prefix) and ip != host_ip and ip not in seen:
+            seen.add(ip)
+            candidates.append(ip)
+
+    try:
+        proc = subprocess.run(["ip", "neigh", "show"], capture_output=True, text=True, timeout=3)
+        for line in proc.stdout.splitlines():
+            parts = line.split()
+            if parts:
+                _add(parts[0])
+    except Exception:
+        pass
+
+    for lease_dir in (Path("/var/lib/NetworkManager"), Path("/var/lib/misc")):
+        if not lease_dir.is_dir():
+            continue
+        for lease_file in lease_dir.glob("*leases*"):
+            try:
+                for line in lease_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    parts = line.split()
+                    if len(parts) >= 3:
+                        _add(parts[2])
+            except Exception:
+                pass
+
+    for ip in candidates:
+        try:
+            probe = subprocess.run(
+                [
+                    "ssh",
+                    "-o", "BatchMode=yes",
+                    "-o", "ConnectTimeout=2",
+                    "-o", "StrictHostKeyChecking=accept-new",
+                    f"{ssh_user}@{ip}",
+                    "true",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+            )
+            if probe.returncode == 0:
+                return ip
+        except Exception:
+            continue
+    return None
 
 
 class MemoryLogHandler(logging.Handler):
@@ -171,13 +226,20 @@ def create_app(
             reconnect_state["reconnecting"] = True
             reconnect_state["next_retry_s"] = None
             last_attempt_at = time.monotonic()
+            current_ip = str(st.get("duck_ip") or "")
             log.info(
                 "Auto-reconnect attempt #%d to %s",
                 reconnect_state["attempts"],
-                st.get("duck_ip"),
+                current_ip,
             )
             try:
-                res = await robot.reconnect()
+                target_ip: str | None = None
+                if current_ip.startswith("10.42.0."):
+                    found_ip = await asyncio.to_thread(_discover_hotspot_duck_sync, config.robot.ssh_user)
+                    if found_ip and found_ip != current_ip:
+                        log.info("Auto-discovered duck on hotspot at %s (was %s)", found_ip, current_ip)
+                        target_ip = found_ip
+                res = await robot.reconnect(duck_ip=target_ip)
                 reconnect_state["last_error"] = res.get("error")
                 if res.get("connected"):
                     reconnect_state["attempts"] = 0
