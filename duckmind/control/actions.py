@@ -348,7 +348,10 @@ class ActionExecutor:
                         f"bbox_2d coordinates are pixel integers in [0, {img_w}] for x and [0, {img_h}] for y (top-left origin). "
                         f"If '{target}' is not visible, reply {{\"visible\": false, \"bbox_2d\": null, \"note\": \"not visible\"}}."
                     )
-                    vlm_res = await self.vision.inspect(jpeg, prompt)
+                    try:
+                        vlm_res = await self.vision.inspect(jpeg, prompt, json_mode=True)
+                    except TypeError:
+                        vlm_res = await self.vision.inspect(jpeg, prompt)
                     obs = _parse_approach_vlm(vlm_res.get("answer", ""), img_w=img_w, img_h=img_h)
                     nearest_m = center_upper_tof_min_m(self.robot.get_tof())
                     tof_cm = round(nearest_m * 100, 1) if nearest_m is not None else None

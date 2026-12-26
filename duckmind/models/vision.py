@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 from typing import Any
 
 import httpx
 from PIL import Image
 
 from ..config import VlmConfig
+
+log = logging.getLogger(__name__)
 
 
 def resize_jpeg(jpeg_bytes: bytes, max_side: int) -> bytes:
@@ -38,7 +41,13 @@ class VisionClient:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
         return headers
 
-    async def inspect(self, jpeg_bytes: bytes, question: str) -> dict[str, Any]:
+    async def inspect(
+        self,
+        jpeg_bytes: bytes,
+        question: str,
+        *,
+        json_mode: bool = False,
+    ) -> dict[str, Any]:
         if not self.config.enabled:
             raise RuntimeError("Vision model is disabled in configuration.")
         resized = resize_jpeg(jpeg_bytes, self.config.max_image_side)
@@ -57,12 +66,12 @@ class VisionClient:
                 # Qwen3-VL reasoning tokens (preventing slow replies and empty JSON).
                 ollama_base = base[:-3] if base.endswith("/v1") else base
                 url = f"{ollama_base}/api/chat"
-                payload = {
+                payload: dict[str, Any] = {
                     "model": self.config.model,
                     "stream": False,
                     "think": False,
                     "options": {
-                        "num_predict": self.config.max_tokens,
+                        "num_predict": max(self.config.max_tokens, 512 if json_mode else self.config.max_tokens),
                         "temperature": self.config.temperature,
                     },
                     "messages": [
@@ -70,10 +79,24 @@ class VisionClient:
                         {"role": "user", "content": question, "images": [encoded]},
                     ],
                 }
+                if json_mode:
+                    payload["format"] = "json"
                 resp = await client.post(url, json=payload, headers=self._headers())
                 resp.raise_for_status()
                 data = resp.json()
-                text = str((data.get("message") or {}).get("content") or "").strip()
+                msg = data.get("message") or {}
+                text = str(msg.get("content") or "").strip()
+                if not text:
+                    thinking = str(msg.get("thinking") or "").strip()
+                    log.warning(
+                        "Ollama VLM returned empty content (model=%s done_reason=%s eval_count=%s thinking_len=%d)",
+                        self.config.model,
+                        data.get("done_reason"),
+                        data.get("eval_count"),
+                        len(thinking),
+                    )
+                    if json_mode and "{" in thinking:
+                        text = thinking
             else:
                 data_url = f"data:image/jpeg;base64,{encoded}"
                 payload = {
@@ -93,6 +116,8 @@ class VisionClient:
                         },
                     ],
                 }
+                if json_mode:
+                    payload["response_format"] = {"type": "json_object"}
                 url = f"{base}/chat/completions"
                 resp = await client.post(url, json=payload, headers=self._headers())
                 resp.raise_for_status()
