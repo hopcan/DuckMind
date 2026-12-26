@@ -67,6 +67,18 @@ def _extract_fallback_tool_calls(content: str) -> list[dict[str, Any]]:
     return calls
 
 
+_ACTION_HINT_RE = re.compile(
+    r"\b(walk|go\s+to|approach|move|forward|back|turn|left|right|look|see|find|search|"
+    r"stand|sit|wake|hold|relax|stop|shake|nod|greet|quack|chirp|theremin|flashlight|status|battery)\b"
+    r"|(走|去|靠近|前进|后退|转|看|找|站|坐|唤醒|保持|放松|停|摇头|点头|打招呼|叫|手距|补光|状态|电量)",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_action_request(text: str) -> bool:
+    return bool(_ACTION_HINT_RE.search(text or ""))
+
+
 class DuckAgent:
     """Orchestrates LLM tool selection, supervised execution, and VLM observations."""
 
@@ -91,12 +103,17 @@ class DuckAgent:
             headers["Authorization"] = f"Bearer {self.config.llm.api_key}"
         return headers
 
-    async def _call_llm(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
+    async def _call_llm(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        tool_choice: str = "auto",
+    ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": self.config.llm.model,
             "messages": messages,
             "tools": tools,
-            "tool_choice": "auto",
+            "tool_choice": tool_choice,
             "parallel_tool_calls": False,
             "max_tokens": self.config.llm.max_tokens,
             "temperature": self.config.llm.temperature,
@@ -152,6 +169,7 @@ class DuckAgent:
         ]
 
         final_reply = ""
+        retried_required = False
         try:
             for turn in range(self.config.agent.max_iterations):
                 data = await self._call_llm(messages, tools)
@@ -169,12 +187,37 @@ class DuckAgent:
                         content = ""
 
                 log.info(
-                    "LLM turn %d: finish=%s tool_calls=%d content=%r",
+                    "LLM turn %d (history=%d): finish=%s tool_calls=%d content=%r",
                     turn + 1,
+                    len(self.history),
                     finish_reason,
                     len(tool_calls),
                     content[:160],
                 )
+
+                if not tool_calls and turn == 0 and not retried_required and _looks_like_action_request(text):
+                    retried_required = True
+                    log.warning("Turn 1 skipped tool call for action request %r; retrying with tool_choice='required'", text)
+                    try:
+                        data = await self._call_llm(messages, tools, tool_choice="required")
+                    except TypeError:
+                        data = await self._call_llm(messages, tools)
+                    choice = (data.get("choices") or [{}])[0]
+                    finish_reason = choice.get("finish_reason")
+                    assistant_msg = choice.get("message") or {}
+                    tool_calls = assistant_msg.get("tool_calls") or []
+                    content = (assistant_msg.get("content") or "").strip()
+                    if not tool_calls and content:
+                        fallback_calls = _extract_fallback_tool_calls(content)
+                        if fallback_calls:
+                            tool_calls = fallback_calls
+                            content = ""
+                    log.info(
+                        "LLM turn 1 retry (required): finish=%s tool_calls=%d content=%r",
+                        finish_reason,
+                        len(tool_calls),
+                        content[:160],
+                    )
 
                 if not tool_calls:
                     final_reply = content or "Done!"

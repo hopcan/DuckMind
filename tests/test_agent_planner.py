@@ -257,3 +257,64 @@ async def test_approach_target_stops_at_bottom_border_or_under_beak():
     assert res2["arrived"] is True
     assert res2["steps_taken"] == 2
     assert res2["trace"][1]["moves"] == []
+
+
+async def test_agent_retries_with_required_tool_choice_when_skipped():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+    actions = ActionExecutor(robot, safety, vision=StubVision())  # type: ignore[arg-type]
+    agent = DuckAgent(cfg, actions)
+
+    choices_seen: list[str] = []
+    responses = [
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {
+                        "role": "assistant",
+                        "content": "I reached the maximum steps and am not right next to the orange ball yet.",
+                    },
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "finish_reason": "tool_calls",
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call_r1",
+                                "type": "function",
+                                "function": {"name": "robot_status", "arguments": "{}"},
+                            }
+                        ],
+                    },
+                }
+            ]
+        },
+        {
+            "choices": [
+                {
+                    "finish_reason": "stop",
+                    "message": {"role": "assistant", "content": "Checked status!"},
+                }
+            ]
+        },
+    ]
+
+    async def fake_call_llm(messages, tools, tool_choice="auto"):
+        choices_seen.append(tool_choice)
+        return responses.pop(0)
+
+    agent._call_llm = fake_call_llm  # type: ignore[method-assign]
+    result = await agent.chat("walk to the orange ball")
+
+    assert choices_seen == ["auto", "required", "auto"]
+    assert len(result["tool_events"]) == 1
+    assert result["tool_events"][0]["name"] == "robot_status"
