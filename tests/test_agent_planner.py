@@ -247,3 +247,19 @@ async def test_approach_target_stops_at_bottom_border_or_under_beak():
     assert res2["arrived"] is True
     assert res2["steps_taken"] == 2
     assert res2["trace"][1]["moves"] == []
+
+    class FarBottomFalsePositiveVision:
+        def __init__(self):
+            self.replies = [
+                '{"visible": true, "horizontal": "center", "distance": "far", "at_bottom": true, "note": "floor below"}',
+                '{"visible": true, "horizontal": "center", "distance": "arrived", "at_bottom": true, "note": "actually close"}',
+            ]
+
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
+
+    actions3 = ActionExecutor(robot, safety, vision=FarBottomFalsePositiveVision())  # type: ignore[arg-type]
+    res3 = await actions3.approach_target("orange ball", max_steps=5)
+    assert res3["arrived"] is True
+    assert res3["steps_taken"] == 2
+    assert res3["trace"][0]["moves"] == ["forward(1.25s)"]

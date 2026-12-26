@@ -277,8 +277,8 @@ class ActionExecutor:
             'Reply with ONLY ONE JSON object (no markdown): '
             '{"visible": true/false, "horizontal": "left"|"slight_left"|"center"|"slight_right"|"right"|"none", '
             '"distance": "arrived"|"near"|"far"|"none", "at_bottom": true/false, "note": "short reason"}.\n'
-            f"Set \"at_bottom\": true if '{target}' touches, overlaps, or is cut off by the bottom border of the image.\n"
-            f"Set \"distance\": \"arrived\" if '{target}' touches the bottom border, is large in the lower third of the image, or is within ~35 cm."
+            f"Set \"at_bottom\": true ONLY if the bottom of '{target}' is literally touching or cut off by the very bottom edge (last row of pixels) of the image. If there is visible floor below it, set false.\n"
+            f"Set \"distance\": \"far\" if >60 cm away, \"near\" if 30-60 cm away, \"arrived\" ONLY if within ~30 cm right in front of the robot."
         )
 
         async with self.safety.lock:
@@ -319,7 +319,11 @@ class ActionExecutor:
                     "moves": [],
                 }
 
-                if visible and (dist == "arrived" or at_bottom or (tof_cm is not None and tof_cm <= 25.0)):
+                if visible and (
+                    dist == "arrived"
+                    or (at_bottom and dist != "far")
+                    or (tof_cm is not None and tof_cm <= 25.0)
+                ):
                     arrived = True
                     stop_reason = "Reached target (bottom border)" if at_bottom else "Reached target"
                     log.info(
@@ -429,11 +433,11 @@ class ActionExecutor:
                         braked_early = True
                         break
 
-                last_step_was_close_forward = moved_forward and (dist == "near" or at_bottom)
+                last_step_was_close_forward = moved_forward and (dist == "near" or (at_bottom and dist != "far"))
                 trace.append(step_log)
                 if braked_early or stop_reason == "Cancelled by Stop":
                     break
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.5)
 
         return {
             "ok": arrived or len(trace) > 0,
