@@ -316,92 +316,187 @@ class ActionExecutor:
         last_side = "left"
         last_turn_dir: str | None = None
         last_step_was_close_forward = False
+        aligning = True
+        head_pitch = 0.0
         max_side = getattr(getattr(self.vision, "config", None), "max_image_side", 768)
 
         async with self.safety.lock:
             self.safety.clear_cancel()
             await self.safety.disable_conflicting_modes()
             try:
-                await self.robot.look("center")
-            except Exception:
-                pass
+                for step in range(1, steps_cap + 1):
+                    if self.safety.is_cancelled():
+                        stop_reason = "Cancelled by Stop"
+                        break
+                    if not self.safety.heartbeat_fresh():
+                        stop_reason = "Dashboard heartbeat lost"
+                        break
 
-            for step in range(1, steps_cap + 1):
-                if self.safety.is_cancelled():
-                    stop_reason = "Cancelled by Stop"
-                    break
-                if not self.safety.heartbeat_fresh():
-                    stop_reason = "Dashboard heartbeat lost"
-                    break
+                    # Lock head joints straight ahead (or slightly pitched down when near) before each capture
+                    # to prevent idle_head drift from skewing camera-to-body alignment.
+                    try:
+                        await self.robot.set_head(0.0, head_pitch, 0.0, 0.0)
+                    except Exception:
+                        pass
 
-                jpeg = await self.robot.get_camera_jpeg()
-                img_w, img_h = _resized_dimensions(jpeg, max_side)
-                prompt = (
-                    f"Detect '{target}' in this {img_w}x{img_h} image.\n"
-                    'Reply with ONLY ONE JSON object (no markdown): '
-                    '{"visible": true, "bbox_2d": [x1, y1, x2, y2], "note": "short reason"}.\n'
-                    f"bbox_2d coordinates are pixel integers in [0, {img_w}] for x and [0, {img_h}] for y (top-left origin). "
-                    f"If '{target}' is not visible, reply {{\"visible\": false, \"bbox_2d\": null, \"note\": \"not visible\"}}."
-                )
-                vlm_res = await self.vision.inspect(jpeg, prompt)
-                obs = _parse_approach_vlm(vlm_res.get("answer", ""), img_w=img_w, img_h=img_h)
-                nearest_m = center_upper_tof_min_m(self.robot.get_tof())
-                tof_cm = round(nearest_m * 100, 1) if nearest_m is not None else None
+                    jpeg = await self.robot.get_camera_jpeg()
+                    img_w, img_h = _resized_dimensions(jpeg, max_side)
+                    prompt = (
+                        f"Detect '{target}' in this {img_w}x{img_h} image.\n"
+                        'Reply with ONLY ONE JSON object (no markdown): '
+                        '{"visible": true, "bbox_2d": [x1, y1, x2, y2], "note": "short reason"}.\n'
+                        f"bbox_2d coordinates are pixel integers in [0, {img_w}] for x and [0, {img_h}] for y (top-left origin). "
+                        f"If '{target}' is not visible, reply {{\"visible\": false, \"bbox_2d\": null, \"note\": \"not visible\"}}."
+                    )
+                    vlm_res = await self.vision.inspect(jpeg, prompt)
+                    obs = _parse_approach_vlm(vlm_res.get("answer", ""), img_w=img_w, img_h=img_h)
+                    nearest_m = center_upper_tof_min_m(self.robot.get_tof())
+                    tof_cm = round(nearest_m * 100, 1) if nearest_m is not None else None
 
-                visible = bool(obs.get("visible", False)) and obs.get("bbox") is not None
-                cx = float(obs.get("cx", 0.5)) if visible else None
-                y2 = float(obs.get("y2", 0.0)) if visible else None
-                w = float(obs.get("w", 0.0)) if visible else None
-                h = float(obs.get("h", 0.0)) if visible else None
-                area = float(obs.get("area", 0.0)) if visible else None
-                offset = float(obs.get("offset", 0.0)) if visible else None
+                    visible = bool(obs.get("visible", False)) and obs.get("bbox") is not None
+                    cx = float(obs.get("cx", 0.5)) if visible else None
+                    y2 = float(obs.get("y2", 0.0)) if visible else None
+                    w = float(obs.get("w", 0.0)) if visible else None
+                    h = float(obs.get("h", 0.0)) if visible else None
+                    area = float(obs.get("area", 0.0)) if visible else None
+                    offset = float(obs.get("offset", 0.0)) if visible else None
 
-                bottom_arrived = visible and (y2 >= 0.92 and h >= 0.14)
-                size_arrived = visible and (h >= 0.38 or area >= 0.16)
-                tof_arrived = visible and (tof_cm is not None and tof_cm <= 25.0)
-                is_arrived = bottom_arrived or size_arrived or tof_arrived
-                is_near = visible and ((y2 >= 0.72) or (h >= 0.18))
+                    bottom_arrived = visible and (y2 >= 0.92 and h >= 0.14)
+                    size_arrived = visible and (h >= 0.38 or area >= 0.16)
+                    tof_arrived = visible and (tof_cm is not None and tof_cm <= 25.0)
+                    is_arrived = bottom_arrived or size_arrived or tof_arrived
+                    is_near = visible and ((y2 >= 0.72) or (h >= 0.18))
+                    # Slightly pitch head down while near so a floor ball stays visible longer
+                    head_pitch = 0.25 if is_near else 0.0
 
-                self.last_detection = {
-                    "target": target,
-                    "visible": visible,
-                    "bbox": obs.get("bbox"),
-                    "cx": cx,
-                    "y2": y2,
-                    "w": w,
-                    "h": h,
-                    "area": area,
-                    "offset": offset,
-                    "arrived": is_arrived,
-                    "step": step,
-                    "updated_at": time.time(),
-                }
+                    self.last_detection = {
+                        "target": target,
+                        "visible": visible,
+                        "bbox": obs.get("bbox"),
+                        "cx": cx,
+                        "y2": y2,
+                        "w": w,
+                        "h": h,
+                        "area": area,
+                        "offset": offset,
+                        "arrived": is_arrived,
+                        "step": step,
+                        "updated_at": time.time(),
+                    }
 
-                step_log: dict[str, Any] = {
-                    "step": step,
-                    "visible": visible,
-                    "bbox": obs.get("bbox"),
-                    "cx": cx,
-                    "y2": y2,
-                    "w": w,
-                    "h": h,
-                    "offset": offset,
-                    "near": is_near,
-                    "tof_cm": tof_cm,
-                    "note": obs.get("note", ""),
-                    "moves": [],
-                }
+                    step_log: dict[str, Any] = {
+                        "step": step,
+                        "visible": visible,
+                        "bbox": obs.get("bbox"),
+                        "cx": cx,
+                        "y2": y2,
+                        "w": w,
+                        "h": h,
+                        "offset": offset,
+                        "near": is_near,
+                        "tof_cm": tof_cm,
+                        "note": obs.get("note", ""),
+                        "moves": [],
+                    }
 
-                if is_arrived:
-                    arrived = True
-                    if bottom_arrived:
-                        stop_reason = "Reached target (bottom border)"
-                    elif size_arrived:
-                        stop_reason = "Reached target (large in frame)"
+                    if is_arrived:
+                        arrived = True
+                        if bottom_arrived:
+                            stop_reason = "Reached target (bottom border)"
+                        elif size_arrived:
+                            stop_reason = "Reached target (large in frame)"
+                        else:
+                            stop_reason = f"Reached target (ToF {tof_cm} cm)"
+                        log.info(
+                            "approach_target('%s') step %d/%d: ARRIVED (cx=%.2f y2=%.2f w=%.2f h=%.2f tof=%s cm) — %s",
+                            target,
+                            step,
+                            steps_cap,
+                            cx,
+                            y2,
+                            w,
+                            h,
+                            tof_cm,
+                            stop_reason,
+                        )
+                        trace.append(step_log)
+                        break
+
+                    if not visible:
+                        if last_step_was_close_forward:
+                            arrived = True
+                            stop_reason = "Reached target (disappeared under camera after close approach)"
+                            self.last_detection["arrived"] = True
+                            log.info(
+                                "approach_target('%s') step %d/%d: ARRIVED (disappeared under beak after forward step)",
+                                target,
+                                step,
+                                steps_cap,
+                            )
+                            trace.append(step_log)
+                            break
+                        last_step_was_close_forward = False
+                        head_pitch = 0.0
+                        lost_count += 1
+                        if lost_count >= 3:
+                            stop_reason = f"Lost sight of '{target}'"
+                            log.info("approach_target('%s') step %d/%d: target lost", target, step, steps_cap)
+                            trace.append(step_log)
+                            break
+                        # If the previous turn overshot and hid the target, reverse direction to find it again.
+                        if last_turn_dir is not None:
+                            search_side = "right" if last_turn_dir == "left" else "left"
+                        else:
+                            search_side = last_side
+                        search_act = "turn_left" if search_side == "left" else "turn_right"
+                        last_turn_dir = search_side
+                        aligning = True
+                        step_log["moves"].append(f"{search_act}(1.2s)")
+                        log.info("approach_target('%s') step %d/%d: not visible -> %s(1.2s)", target, step, steps_cap, search_act)
+                        await self.safety.run_timed_motion(search_act, 1.2)
+                        await asyncio.sleep(0.5)
+                        trace.append(step_log)
+                        continue
+
+                    lost_count = 0
+                    assert offset is not None
+                    if offset > 0.05:
+                        last_side = "left"
+                    elif offset < -0.05:
+                        last_side = "right"
+
+                    fwd = self.safety.motion_cfg.forward_speed_mps
+                    turn = self.safety.motion_cfg.turn_speed_radps
+                    abs_off = abs(offset)
+
+                    # Hysteresis turn-then-walk state machine (inspired by official soccer.rs):
+                    # Enter in-place alignment when |offset| > 0.16; switch to straight walk when |offset| <= 0.10.
+                    if aligning:
+                        if abs_off <= 0.10:
+                            aligning = False
+                    elif abs_off > 0.16:
+                        aligning = True
+
+                    if aligning:
+                        err = min(1.0, max(0.0, (abs_off - 0.10) / 0.40))
+                        sign = 1.0 if offset > 0 else -1.0
+                        lbl = "turn_left" if sign > 0 else "turn_right"
+                        vx = 0.0
+                        vyaw = sign * turn
+                        dur = min(1.20, 0.55 + 0.65 * err)
                     else:
-                        stop_reason = f"Reached target (ToF {tof_cm} cm)"
+                        lbl = "forward"
+                        vx = fwd
+                        vyaw = 0.0
+                        dur = 0.70 if is_near else 1.20
+
+                    vx = round(vx, 3)
+                    vyaw = round(vyaw, 3)
+                    dur = round(dur, 2)
+                    planned = [(lbl, vx, vyaw, dur)]
+                    step_log["moves"] = [f"{lbl}(vx={vx}, vyaw={vyaw}, {dur}s)"]
                     log.info(
-                        "approach_target('%s') step %d/%d: ARRIVED (cx=%.2f y2=%.2f w=%.2f h=%.2f tof=%s cm) — %s",
+                        "approach_target('%s') step %d/%d: cx=%.2f y2=%.2f w=%.2f h=%.2f off=%+.2f near=%s align=%s tof=%s cm -> %s",
                         target,
                         step,
                         steps_cap,
@@ -409,126 +504,48 @@ class ActionExecutor:
                         y2,
                         w,
                         h,
+                        offset,
+                        is_near,
+                        aligning,
                         tof_cm,
-                        stop_reason,
+                        ", ".join(step_log["moves"]),
                     )
-                    trace.append(step_log)
-                    break
 
-                if not visible:
-                    if last_step_was_close_forward:
-                        arrived = True
-                        stop_reason = "Reached target (disappeared under camera after close approach)"
-                        self.last_detection["arrived"] = True
-                        log.info(
-                            "approach_target('%s') step %d/%d: ARRIVED (disappeared under beak after forward step)",
-                            target,
-                            step,
-                            steps_cap,
-                        )
-                        trace.append(step_log)
+                    braked_early = False
+                    moved_forward = False
+                    for p_lbl, p_vx, p_vyaw, p_dur in planned:
+                        if self.safety.is_cancelled():
+                            stop_reason = "Cancelled by Stop"
+                            break
+                        if p_vx > 0:
+                            moved_forward = True
+                        if p_vyaw > 0:
+                            last_turn_dir = "left"
+                        elif p_vyaw < 0:
+                            last_turn_dir = "right"
+                        mres = await self.safety.run_timed_velocity(p_vx, p_vyaw, p_dur, label=p_lbl)
+                        if mres.get("stopped_early"):
+                            early = str(mres["stopped_early"])
+                            step_log["stopped_early"] = early
+                            if "ToF obstacle brake" in early and p_vx > 0:
+                                arrived = True
+                                self.last_detection["arrived"] = True
+                                stop_reason = f"Reached target ({early})"
+                            else:
+                                stop_reason = early
+                            braked_early = True
+                            break
+
+                    last_step_was_close_forward = moved_forward and is_near
+                    trace.append(step_log)
+                    if braked_early or stop_reason == "Cancelled by Stop":
                         break
-                    last_step_was_close_forward = False
-                    lost_count += 1
-                    if lost_count >= 3:
-                        stop_reason = f"Lost sight of '{target}'"
-                        log.info("approach_target('%s') step %d/%d: target lost", target, step, steps_cap)
-                        trace.append(step_log)
-                        break
-                    # If the previous turn overshot and hid the target, reverse direction to find it again.
-                    if last_turn_dir is not None:
-                        search_side = "right" if last_turn_dir == "left" else "left"
-                    else:
-                        search_side = last_side
-                    search_act = "turn_left" if search_side == "left" else "turn_right"
-                    last_turn_dir = search_side
-                    step_log["moves"].append(f"{search_act}(1.2s)")
-                    log.info("approach_target('%s') step %d/%d: not visible -> %s(1.2s)", target, step, steps_cap, search_act)
-                    await self.safety.run_timed_motion(search_act, 1.2)
                     await asyncio.sleep(0.5)
-                    trace.append(step_log)
-                    continue
-
-                lost_count = 0
-                assert offset is not None
-                if offset > 0.05:
-                    last_side = "left"
-                elif offset < -0.05:
-                    last_side = "right"
-
-                fwd = self.safety.motion_cfg.forward_speed_mps
-                turn = self.safety.motion_cfg.turn_speed_radps
-                abs_off = abs(offset)
-
-                if abs_off <= 0.10:
-                    lbl = "forward"
-                    vx = fwd
-                    vyaw = 0.0
-                    dur = 0.70 if is_near else 1.20
-                else:
-                    err = min(1.0, (abs_off - 0.10) / 0.40)
-                    sign = 1.0 if offset > 0 else -1.0
-                    if is_near and abs_off > 0.22:
-                        lbl = "turn_left" if sign > 0 else "turn_right"
-                        vx = 0.0
-                        vyaw = sign * turn
-                        dur = 0.65 + 0.55 * err
-                    else:
-                        lbl = "arc_left" if sign > 0 else "arc_right"
-                        vx = fwd * (0.85 - 0.40 * err)
-                        vyaw = sign * turn * (0.45 + 0.55 * err)
-                        dur = min(1.25, (0.75 if is_near else 1.05) + 0.20 * err)
-
-                vx = round(vx, 3)
-                vyaw = round(vyaw, 3)
-                dur = round(dur, 2)
-                planned = [(lbl, vx, vyaw, dur)]
-                step_log["moves"] = [f"{lbl}(vx={vx}, vyaw={vyaw}, {dur}s)"]
-                log.info(
-                    "approach_target('%s') step %d/%d: cx=%.2f y2=%.2f w=%.2f h=%.2f off=%+.2f near=%s tof=%s cm -> %s",
-                    target,
-                    step,
-                    steps_cap,
-                    cx,
-                    y2,
-                    w,
-                    h,
-                    offset,
-                    is_near,
-                    tof_cm,
-                    ", ".join(step_log["moves"]),
-                )
-
-                braked_early = False
-                moved_forward = False
-                for p_lbl, p_vx, p_vyaw, p_dur in planned:
-                    if self.safety.is_cancelled():
-                        stop_reason = "Cancelled by Stop"
-                        break
-                    if p_vx > 0:
-                        moved_forward = True
-                    if p_vyaw > 0:
-                        last_turn_dir = "left"
-                    elif p_vyaw < 0:
-                        last_turn_dir = "right"
-                    mres = await self.safety.run_timed_velocity(p_vx, p_vyaw, p_dur, label=p_lbl)
-                    if mres.get("stopped_early"):
-                        early = str(mres["stopped_early"])
-                        step_log["stopped_early"] = early
-                        if "ToF obstacle brake" in early and p_vx > 0:
-                            arrived = True
-                            self.last_detection["arrived"] = True
-                            stop_reason = f"Reached target ({early})"
-                        else:
-                            stop_reason = early
-                        braked_early = True
-                        break
-
-                last_step_was_close_forward = moved_forward and is_near
-                trace.append(step_log)
-                if braked_early or stop_reason == "Cancelled by Stop":
-                    break
-                await asyncio.sleep(0.5)
+            finally:
+                try:
+                    await self.robot.set_head(0.0, 0.0, 0.0, 0.0)
+                except Exception:
+                    pass
 
         return {
             "ok": arrived or len(trace) > 0,

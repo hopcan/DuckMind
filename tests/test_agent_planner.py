@@ -182,7 +182,7 @@ async def test_approach_target_visual_servo_aligns_and_arrives():
 
     assert res["arrived"] is True
     assert res["steps_taken"] == 3
-    assert res["trace"][0]["moves"][0].startswith("arc_left(")
+    assert res["trace"][0]["moves"][0].startswith("turn_left(")
     assert res["trace"][1]["moves"][0].startswith("forward(")
     assert res["trace"][2]["moves"] == []
     assert actions.last_detection is not None
