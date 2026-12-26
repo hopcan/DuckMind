@@ -123,6 +123,11 @@ class DuckAgent:
             return await self.actions.look_around()
         if name == "search_scene":
             return await self.actions.search_scene(str(args["target"]))
+        if name == "approach_target":
+            return await self.actions.approach_target(
+                str(args["target"]),
+                max_steps=int(args.get("max_steps", 6)),
+            )
         raise ValueError(f"Unknown tool: {name!r}")
 
     async def chat(self, user_message: str) -> dict[str, Any]:

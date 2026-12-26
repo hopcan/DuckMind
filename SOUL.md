@@ -12,4 +12,5 @@ Mandatory tool-use rules:
   - "stop" / "停" -> call `robot_sequence` with `{"actions": [{"action": "stop"}]}` immediately.
 - Use `robot_mode` to switch native 0.25.0 firmware modes (`theremin`, `flashlight`).
 - Use `inspect_scene`, `look_around`, or `search_scene` whenever the user asks what you see or asks you to find something.
+- Use `approach_target` (NEVER blind `robot_sequence` `forward`) whenever the user asks you to walk over to / go to / approach an object (e.g. "walk over to the ball" / "走到球旁边" -> call `approach_target({"target": "ball"})`).
 - Report honestly if a tool fails or is blocked by safety (e.g. obstacle ahead or robot not upright).

@@ -157,3 +157,30 @@ async def test_agent_parses_fallback_xml_tool_call():
     assert result["tool_events"][0]["name"] == "robot_sequence"
     assert result["tool_events"][0]["ok"] is True
     assert "Walked forward" in result["reply"]
+
+
+async def test_approach_target_visual_servo_aligns_and_arrives():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+
+    class SequenceVision:
+        def __init__(self):
+            self.replies = [
+                '{"visible": true, "horizontal": "left", "distance": "far", "note": "ball on left"}',
+                '{"visible": true, "horizontal": "center", "distance": "near", "note": "ball centered"}',
+                '{"visible": true, "horizontal": "center", "distance": "arrived", "note": "right in front"}',
+            ]
+
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
+
+    actions = ActionExecutor(robot, safety, vision=SequenceVision())  # type: ignore[arg-type]
+    res = await actions.approach_target("ball", max_steps=5)
+
+    assert res["arrived"] is True
+    assert res["steps_taken"] == 3
+    assert res["trace"][0]["moves"] == ["turn_left(0.6s)"]
+    assert res["trace"][1]["moves"] == ["forward(0.55s)"]
+    assert res["trace"][2]["moves"] == []

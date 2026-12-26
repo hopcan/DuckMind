@@ -3,11 +3,58 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import re
 from typing import Any
 
 from ..models.vision import VisionClient
 from ..robot.base import LOOK_DIRECTIONS, NATIVE_MODES, RobotBackend
 from .safety import SafetyController, center_upper_tof_min_m
+
+log = logging.getLogger(__name__)
+
+_JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+
+
+def _parse_approach_vlm(answer: str) -> dict[str, Any]:
+    """Parse structured JSON from VLM, with graceful text fallback."""
+    m = _JSON_BLOCK_RE.search(answer or "")
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            if isinstance(obj, dict):
+                return {
+                    "visible": bool(obj.get("visible", False)),
+                    "horizontal": str(obj.get("horizontal", "none")).lower().strip(),
+                    "distance": str(obj.get("distance", "none")).lower().strip(),
+                    "note": str(obj.get("note", "")).strip(),
+                }
+        except Exception:
+            pass
+    low = (answer or "").lower()
+    visible = not any(k in low for k in ("not visible", "no ", "cannot see", "don't see", "not_found"))
+    if "slight_left" in low or "slightly left" in low:
+        horiz = "slight_left"
+    elif "slight_right" in low or "slightly right" in low:
+        horiz = "slight_right"
+    elif "left" in low:
+        horiz = "left"
+    elif "right" in low:
+        horiz = "right"
+    elif "center" in low or "middle" in low or "ahead" in low:
+        horiz = "center"
+    else:
+        horiz = "none"
+    if "arrived" in low or "very close" in low:
+        dist = "arrived"
+    elif "near" in low or "close" in low:
+        dist = "near"
+    elif visible:
+        dist = "far"
+    else:
+        dist = "none"
+    return {"visible": visible and horiz != "none", "horizontal": horiz, "distance": dist, "note": answer[:120]}
 
 TIMED_ACTIONS = {"forward", "back", "turn_left", "turn_right"}
 LOOK_ACTIONS = {f"look_{d}": d for d in LOOK_DIRECTIONS}
@@ -199,3 +246,153 @@ class ActionExecutor:
             if found_at is None:
                 await self.robot.look("center")
         return {"ok": True, "target": target, "found": found_at is not None, "direction": found_at, "observations": observations}
+
+    async def approach_target(self, target: str, max_steps: int = 6) -> dict[str, Any]:
+        """Closed-loop visual servoing: look -> align left/right -> walk a short step -> repeat."""
+        if not self.vision:
+            raise RuntimeError("Vision client is not configured.")
+        steps_cap = max(1, min(int(max_steps), 10))
+        st = self.robot.status()
+        control_mode = st.get("control_mode")
+        if control_mode and control_mode != "walk":
+            return {
+                "ok": False,
+                "target": target,
+                "arrived": False,
+                "error": f"Robot must be in walk mode to approach a target (current mode: {control_mode}).",
+            }
+
+        trace: list[dict[str, Any]] = []
+        arrived = False
+        stop_reason = "Reached max steps"
+        lost_count = 0
+        last_side = "left"
+
+        prompt = (
+            f"Locate '{target}' in this robot camera image.\n"
+            'Reply with ONLY ONE JSON object (no markdown): '
+            '{"visible": true/false, "horizontal": "left"|"slight_left"|"center"|"slight_right"|"right"|"none", '
+            '"distance": "arrived"|"near"|"far"|"none", "note": "short reason"}.\n'
+            f"Use \"arrived\" only if '{target}' is very close right in front of the robot (<30 cm or filling the lower-center frame)."
+        )
+
+        async with self.safety.lock:
+            self.safety.clear_cancel()
+            await self.safety.disable_conflicting_modes()
+            try:
+                await self.robot.look("center")
+            except Exception:
+                pass
+
+            for step in range(1, steps_cap + 1):
+                if self.safety.is_cancelled():
+                    stop_reason = "Cancelled by Stop"
+                    break
+                if not self.safety.heartbeat_fresh():
+                    stop_reason = "Dashboard heartbeat lost"
+                    break
+
+                jpeg = await self.robot.get_camera_jpeg()
+                vlm_res = await self.vision.inspect(jpeg, prompt)
+                obs = _parse_approach_vlm(vlm_res.get("answer", ""))
+                nearest_m = center_upper_tof_min_m(self.robot.get_tof())
+                tof_cm = round(nearest_m * 100, 1) if nearest_m is not None else None
+
+                visible = obs["visible"]
+                horiz = obs["horizontal"]
+                dist = obs["distance"]
+
+                step_log: dict[str, Any] = {
+                    "step": step,
+                    "visible": visible,
+                    "horizontal": horiz,
+                    "distance": dist,
+                    "tof_cm": tof_cm,
+                    "note": obs["note"],
+                    "moves": [],
+                }
+
+                if visible and (dist == "arrived" or (tof_cm is not None and tof_cm <= 25.0)):
+                    arrived = True
+                    stop_reason = "Reached target"
+                    log.info("approach_target('%s') step %d/%d: ARRIVED (dist=%s, tof=%s cm)", target, step, steps_cap, dist, tof_cm)
+                    trace.append(step_log)
+                    break
+
+                if not visible:
+                    lost_count += 1
+                    if lost_count >= 2:
+                        stop_reason = f"Lost sight of '{target}'"
+                        log.info("approach_target('%s') step %d/%d: target lost", target, step, steps_cap)
+                        trace.append(step_log)
+                        break
+                    search_act = "turn_left" if last_side == "left" else "turn_right"
+                    step_log["moves"].append(f"{search_act}(0.55s)")
+                    log.info("approach_target('%s') step %d/%d: not visible -> %s(0.55s)", target, step, steps_cap, search_act)
+                    await self.safety.run_timed_motion(search_act, 0.55)
+                    await asyncio.sleep(0.25)
+                    trace.append(step_log)
+                    continue
+
+                lost_count = 0
+                if horiz in ("left", "slight_left"):
+                    last_side = "left"
+                elif horiz in ("right", "slight_right"):
+                    last_side = "right"
+
+                planned: list[tuple[str, float]] = []
+                if horiz == "left":
+                    planned.append(("turn_left", 0.6))
+                elif horiz == "right":
+                    planned.append(("turn_right", 0.6))
+                elif horiz == "slight_left":
+                    planned.append(("turn_left", 0.35))
+                    planned.append(("forward", 0.55 if dist == "near" else 0.85))
+                elif horiz == "slight_right":
+                    planned.append(("turn_right", 0.35))
+                    planned.append(("forward", 0.55 if dist == "near" else 0.85))
+                else:
+                    planned.append(("forward", 0.55 if dist == "near" else 1.0))
+
+                step_log["moves"] = [f"{a}({d}s)" for a, d in planned]
+                log.info(
+                    "approach_target('%s') step %d/%d: horiz=%s dist=%s tof=%s cm -> %s",
+                    target,
+                    step,
+                    steps_cap,
+                    horiz,
+                    dist,
+                    tof_cm,
+                    ", ".join(step_log["moves"]),
+                )
+
+                braked_early = False
+                for act, dur in planned:
+                    if self.safety.is_cancelled():
+                        stop_reason = "Cancelled by Stop"
+                        break
+                    mres = await self.safety.run_timed_motion(act, dur)
+                    if mres.get("stopped_early"):
+                        early = str(mres["stopped_early"])
+                        step_log["stopped_early"] = early
+                        if "ToF obstacle brake" in early and act == "forward":
+                            arrived = True
+                            stop_reason = f"Reached target ({early})"
+                        else:
+                            stop_reason = early
+                        braked_early = True
+                        break
+
+                trace.append(step_log)
+                if braked_early or stop_reason == "Cancelled by Stop":
+                    break
+                await asyncio.sleep(0.25)
+
+        return {
+            "ok": arrived or len(trace) > 0,
+            "target": target,
+            "arrived": arrived,
+            "steps_taken": len(trace),
+            "reason": stop_reason,
+            "trace": trace,
+        }

@@ -147,6 +147,37 @@ def build_tool_schemas(*, vision_enabled: bool, max_motion_seconds: float = 5.0)
                         },
                     },
                 },
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "approach_target",
+                        "description": (
+                            "Visually walk over to a named target object using a closed-loop camera + ToF cycle: "
+                            "captures a frame, checks if the target is left/center/right, turns to align, walks a short step, "
+                            "and repeats until close or max_steps is reached. Always prefer this over blind `forward` "
+                            "when the user asks to walk over to / go to / approach a visible object."
+                        ),
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "target": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 100,
+                                    "description": "Visual description of the object to walk toward (e.g. 'ball', 'blue ball', 'water bottle', 'person').",
+                                },
+                                "max_steps": {
+                                    "type": "integer",
+                                    "minimum": 1,
+                                    "maximum": 10,
+                                    "description": "Maximum look-align-walk iterations (default 6).",
+                                },
+                            },
+                            "required": ["target"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
             ]
         )
     return tools
