@@ -181,7 +181,7 @@ async def test_approach_target_visual_servo_aligns_and_arrives():
 
     assert res["arrived"] is True
     assert res["steps_taken"] == 3
-    assert res["trace"][0]["moves"] == ["arc_left(1.5s)"]
+    assert res["trace"][0]["moves"] == ["arc_left(1.2s)"]
     assert res["trace"][1]["moves"] == ["forward(0.7s)"]
     assert res["trace"][2]["moves"] == []
 
@@ -207,6 +207,6 @@ async def test_approach_target_reverses_turn_when_overshot():
     res = await actions.approach_target("orange ball", max_steps=5)
 
     assert res["arrived"] is True
-    assert res["trace"][0]["moves"] == ["turn_right(1.5s)"]
-    assert res["trace"][1]["moves"] == ["turn_left(1.5s)"]
+    assert res["trace"][0]["moves"] == ["turn_right(1.2s)"]
+    assert res["trace"][1]["moves"] == ["turn_left(1.2s)"]
     assert res["trace"][2]["moves"] == []
