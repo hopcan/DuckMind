@@ -127,7 +127,7 @@ class PhysicalRobot(RobotBackend):
         return {"accepted": True, "posture": "sitting", "result": res}
 
     async def wake(self) -> dict[str, Any]:
-        """Home (robot.init) and enable (robot.enable) motors over WebRTC."""
+        """Power joints and ramp to home pose (robot.init, like first '+' press on gamepad)."""
         if not self.peer:
             raise RuntimeError("Robot not connected")
         policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
@@ -136,7 +136,8 @@ class PhysicalRobot(RobotBackend):
 
         steps: list[str] = []
         if not self.peer.policies.get("homed"):
-            await self.peer.rpc("robot.init", {}, timeout_ms=4000)
+            res = await self.peer.rpc("robot.init", {}, timeout_ms=5000)
+            log.info("robot.init -> %s", res)
             steps.append("init")
             deadline = time.monotonic() + 8.0
             while time.monotonic() < deadline:
@@ -145,18 +146,6 @@ class PhysicalRobot(RobotBackend):
                 if isinstance(policies, dict):
                     self.peer.policies = policies
                     if policies.get("homed"):
-                        break
-
-        if not self.peer.policies.get("enabled"):
-            await self.peer.rpc("robot.enable", {"on": True, "toggle": False}, timeout_ms=4000)
-            steps.append("enable")
-            deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
-                await asyncio.sleep(0.35)
-                policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
-                if isinstance(policies, dict):
-                    self.peer.policies = policies
-                    if policies.get("enabled"):
                         break
 
         return {
@@ -168,14 +157,14 @@ class PhysicalRobot(RobotBackend):
         }
 
     async def relax(self) -> dict[str, Any]:
-        """Stop motion and cut power to the joints via native `robotctl robot relax`."""
+        """Stop motion and cut power to the joints via native `robotctl robot relax --yes`."""
         if self.peer and self.peer.connected:
             try:
                 await self.peer.rpc("robot.stop", {}, timeout_ms=2000)
             except Exception:
                 pass
         res = await self.ssh.relax()
-        log.info("robotctl robot relax -> %s", res)
+        log.info("robotctl robot relax --yes -> %s", res)
         if self.peer and self.peer.connected:
             try:
                 policies = await self.peer.rpc("robot.policies", {}, timeout_ms=2000)
@@ -186,7 +175,7 @@ class PhysicalRobot(RobotBackend):
         return {"accepted": True, "enabled": False, "result": res}
 
     async def stand(self) -> dict[str, Any]:
-        """Stand upright and release body pose so the robot is ready in walk policy."""
+        """Hand the robot to the walk policy (like second '+' press) and stand up if seated."""
         if not self.peer:
             raise RuntimeError("Robot not connected")
         policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
@@ -194,9 +183,22 @@ class PhysicalRobot(RobotBackend):
             self.peer.policies = policies
 
         steps: list[str] = []
-        if not self.peer.policies.get("homed") or not self.peer.policies.get("enabled"):
+        if not self.peer.policies.get("homed"):
             wake_res = await self.wake()
             steps.extend(wake_res.get("steps") or [])
+
+        if not self.peer.policies.get("enabled") or self.peer.state.get("policy") == "held":
+            res = await self.peer.rpc("robot.enable", {"on": True, "toggle": False}, timeout_ms=4000)
+            log.info("robot.enable(on=True) -> %s", res)
+            steps.append("enable")
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.35)
+                policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
+                if isinstance(policies, dict):
+                    self.peer.policies = policies
+                    if policies.get("enabled") and self.peer.state.get("policy") in ("walk", "stand", "sit"):
+                        break
 
         is_sitting = self.peer.policies.get("sitting") is True or self.peer.state.get("policy") == "sit"
         if is_sitting:
@@ -204,14 +206,12 @@ class PhysicalRobot(RobotBackend):
             steps.append("sit_toggle")
             await asyncio.sleep(1.0)
 
-        # Release fixed body pose so the robot enters active walk policy
         try:
             await self.peer.rpc("robot.pose", {"active": False}, timeout_ms=2000)
             steps.append("pose_release")
         except Exception as exc:
             log.debug("robot.pose release skipped: %s", exc)
 
-        # Ensure walk mode is active (refresh policies)
         policies = await self.peer.rpc("robot.policies", {}, timeout_ms=3000)
         if isinstance(policies, dict):
             self.peer.policies = policies

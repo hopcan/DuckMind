@@ -191,9 +191,9 @@ class SshTunnelManager:
         return {"ok": True, "output": res["stdout"]}
 
     async def relax(self) -> dict[str, Any]:
-        res = await self.run_remote(["robotctl", "robot", "relax"])
+        res = await self.run_remote(["robotctl", "robot", "relax", "--yes"])
         if not res["ok"]:
-            raise RuntimeError(res["stderr"] or res["stdout"] or "robotctl robot relax failed")
+            raise RuntimeError(res["stderr"] or res["stdout"] or "robotctl robot relax --yes failed")
         return {"ok": True, "output": res["stdout"]}
 
     async def set_padd(self, enabled: bool) -> dict[str, Any]:

@@ -164,15 +164,14 @@ class MockRobot(RobotBackend):
         steps = []
         if not self.homed:
             self.homed = True
+            self.policy = "held"
             steps.append("init")
-        if not self.enabled:
-            self.enabled = True
-            steps.append("enable")
         self.action_log.append({"action": "wake", "steps": steps, "t": time.monotonic()})
-        return {"accepted": True, "steps": steps, "homed": True, "enabled": True, "policy": self.policy}
+        return {"accepted": True, "steps": steps, "homed": True, "enabled": self.enabled, "policy": self.policy}
 
     async def relax(self) -> dict[str, Any]:
         await self.stop()
+        self.homed = False
         self.enabled = False
         self.policy = "limp"
         self.action_log.append({"action": "relax", "t": time.monotonic()})
@@ -180,9 +179,12 @@ class MockRobot(RobotBackend):
 
     async def stand(self) -> dict[str, Any]:
         steps = []
-        if not self.homed or not self.enabled:
+        if not self.homed:
             wake_res = await self.wake()
             steps.extend(wake_res["steps"])
+        if not self.enabled or self.policy == "held":
+            self.enabled = True
+            steps.append("enable")
         await asyncio.sleep(0.05)
         self.posture = "standing"
         self.policy = "walk"
