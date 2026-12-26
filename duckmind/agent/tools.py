@@ -85,13 +85,12 @@ def build_tool_schemas(*, vision_enabled: bool, max_motion_seconds: float = 5.0)
                 "description": (
                     "Turn a native Microduck 0.25.0 firmware mode on or off: "
                     "`theremin` (hand distance in front of beak plays notes and opens beak), "
-                    "`laser_track` (head and body follow a red laser dot on the floor), "
                     "`flashlight` (face RGB LED light)."
                 ),
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "mode": {"type": "string", "enum": ["theremin", "laser_track", "flashlight"]},
+                        "mode": {"type": "string", "enum": ["theremin", "flashlight"]},
                         "enabled": {"type": "boolean"},
                     },
                     "required": ["mode", "enabled"],

@@ -5,7 +5,11 @@ const I18N = {
     camera_title: "Robot POV Camera",
     camera_wait: "Waiting for frames…",
     camera_placeholder: "Waiting for camera stream…",
-    camera_live: (fps) => `Live · ${fps} fps`,
+    camera_live: "Live · MJPEG",
+    thinking: (sec) => `Thinking & executing… (${sec}s)`,
+    sending_cmd: (label) => `⏳ Sending: ${label}…`,
+    cmd_ok: (label) => `✅ ${label} sent`,
+    cmd_err: (label, err) => `❌ ${label} failed: ${err}`,
     tof_title: "8×8 ToF Depth",
     tof_offline: "ToF offline",
     tof_no_target: "No target",
@@ -13,11 +17,11 @@ const I18N = {
     native_title: "0.25.0 Native & Reflex",
     reflex_count: (n) => `Reflex: ${n}`,
     btn_theremin: "🎵 Theremin",
-    btn_laser: "🔴 Laser Track",
     btn_flashlight: "🔦 Flashlight",
     btn_reflex: "✋ Hand Chirp",
     btn_padd: "🎮 Gamepad (padd)",
-    btn_wake: "⚡ Wake & Stand",
+    btn_wake: "⚡ Wake (Enable)",
+    btn_stand: "🧍 Stand (Walk)",
     btn_relax: "💤 Relax Motors",
     btn_quack: "🦆 Quack",
     btn_shake: "↔️ Shake Head",
@@ -32,7 +36,7 @@ const I18N = {
     chat_title: "Agent Console",
     new_chat: "New Chat",
     new_chat_msg: "Started a new chat session.",
-    welcome: "Hi! I'm DuckMind. Ask me to look around, shake my head, walk, or switch on theremin / laser tracking.",
+    welcome: "Hi! I'm DuckMind. Ask me to look around, shake my head, walk, or switch on theremin mode.",
     input_placeholder: "Tell DuckMind what to do (English or 中文)…",
     send: "Send",
     pill_robot: (connected, name) => `Robot: ${connected ? (name || "connected") : "disconnected"}`,
@@ -56,7 +60,11 @@ const I18N = {
     camera_title: "机器人第一视角",
     camera_wait: "等待画面…",
     camera_placeholder: "等待摄像头视频流…",
-    camera_live: (fps) => `实时 · ${fps} fps`,
+    camera_live: "实时 · MJPEG 流",
+    thinking: (sec) => `模型思考与执行中… (${sec}s)`,
+    sending_cmd: (label) => `⏳ 正在发送：${label}…`,
+    cmd_ok: (label) => `✅ ${label} 已完成`,
+    cmd_err: (label, err) => `❌ ${label} 失败：${err}`,
     tof_title: "8×8 ToF 深度图",
     tof_offline: "ToF 未连接",
     tof_no_target: "无目标",
@@ -64,11 +72,11 @@ const I18N = {
     native_title: "0.25.0 原生与反射",
     reflex_count: (n) => `反射触发: ${n}`,
     btn_theremin: "🎵 手距唱歌",
-    btn_laser: "🔴 追激光笔",
     btn_flashlight: "🔦 补光灯",
     btn_reflex: "✋ 手近秒叫",
     btn_padd: "🎮 手柄 (padd)",
-    btn_wake: "⚡ 唤醒站立",
+    btn_wake: "⚡ 唤醒使能",
+    btn_stand: "🧍 站立 (Walk)",
     btn_relax: "💤 放松电机",
     btn_quack: "🦆 呱呱叫",
     btn_shake: "↔️ 摇头",
@@ -83,7 +91,7 @@ const I18N = {
     chat_title: "智能体控制台",
     new_chat: "新对话",
     new_chat_msg: "已开启新的对话会话。",
-    welcome: "你好！我是 DuckMind。你可以让我环顾四周、摇头、走路，或者开启手距唱歌（Theremin）和追激光模式。",
+    welcome: "你好！我是 DuckMind。你可以让我环顾四周、摇头、走路，或者开启手距唱歌（Theremin）模式。",
     input_placeholder: "输入指令控制鸭子（支持英文或中文）…",
     send: "发送",
     pill_robot: (connected, name) => `机器人: ${connected ? (name || "已连接") : "未连接"}`,
@@ -111,7 +119,7 @@ function detectInitialLang() {
 
 const state = {
   lang: detectInitialLang(),
-  modes: { theremin: false, laser_track: false, flashlight: false, reflex: false, padd: null, duckctl: false },
+  modes: { theremin: false, flashlight: false, reflex: false, padd: null, duckctl: false },
   mockHand: false,
   busy: false,
   frameCount: 0,
@@ -193,7 +201,6 @@ function updateToggleButtons(robot, reflex, duckctl, isMock) {
   const dict = t();
   const nm = robot.native_modes || {};
   state.modes.theremin = !!nm.theremin;
-  state.modes.laser_track = !!nm.laser_track;
   state.modes.flashlight = !!nm.flashlight;
   state.modes.reflex = !!(reflex && reflex.enabled);
   state.modes.padd = robot.padd_enabled;
@@ -205,7 +212,6 @@ function updateToggleButtons(robot, reflex, duckctl, isMock) {
     b.classList.toggle("active", !!active);
   };
   setBtn("btn-theremin", dict.btn_theremin, state.modes.theremin);
-  setBtn("btn-laser", dict.btn_laser, state.modes.laser_track);
   setBtn("btn-flashlight", dict.btn_flashlight, state.modes.flashlight);
   setBtn("btn-reflex", dict.btn_reflex, state.modes.reflex);
   setBtn("btn-duckctl", dict.btn_duckctl, state.modes.duckctl);
@@ -234,7 +240,7 @@ function renderStatus(data) {
   setPill("pill-llm", `LLM: ${m.llm?.model || "?"} ${m.llm?.ready ? "✓" : "✗"}`, !!m.llm?.ready);
   setPill("pill-vlm", `VLM: ${m.vlm?.model || "off"} ${m.vlm?.ready ? "✓" : "✗"}`, m.vlm?.enabled ? !!m.vlm?.ready : null);
   setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
-  setPill("pill-posture", dict.pill_posture(r.posture || "--", r.gaze || "--"), null);
+  setPill("pill-posture", dict.pill_posture(r.policy || r.posture || "--", r.gaze || "--"), null);
   renderTof(r.tof);
   updateToggleButtons(r, data.reflex, data.duckctl, data.mock);
 }
@@ -254,29 +260,44 @@ async function sendHeartbeat() {
   } catch (_) {}
 }
 
-async function pollCamera() {
-  try {
-    const res = await fetch(`/api/camera/frame?t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const img = el("camera-img");
-    const oldUrl = img.dataset.blobUrl;
-    const url = URL.createObjectURL(blob);
-    img.src = url;
-    img.dataset.blobUrl = url;
-    img.classList.add("live");
-    el("camera-placeholder").style.display = "none";
-    if (oldUrl) URL.revokeObjectURL(oldUrl);
+function showToast(text, kind = "info", ttlMs = 2600) {
+  const container = el("toast-container");
+  if (!container) return;
+  const node = document.createElement("div");
+  node.className = `toast ${kind}`;
+  node.textContent = text;
+  container.appendChild(node);
+  setTimeout(() => {
+    node.remove();
+  }, ttlMs);
+}
 
-    state.frameCount++;
-    const now = performance.now();
-    if (now - state.lastFpsAt >= 2000) {
-      const fps = ((state.frameCount * 1000) / (now - state.lastFpsAt)).toFixed(1);
-      el("camera-meta").textContent = t().camera_live(fps);
-      state.frameCount = 0;
-      state.lastFpsAt = now;
+function startCameraStream() {
+  const img = el("camera-img");
+  const placeholder = el("camera-placeholder");
+  let retryTimer = null;
+
+  const connect = () => {
+    img.src = `/api/camera/stream?t=${Date.now()}`;
+  };
+
+  img.onload = () => {
+    img.classList.add("live");
+    placeholder.style.display = "none";
+    el("camera-meta").textContent = t().camera_live;
+  };
+  img.onerror = () => {
+    img.classList.remove("live");
+    placeholder.style.display = "flex";
+    el("camera-meta").textContent = t().camera_wait;
+    if (!retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, 1200);
     }
-  } catch (_) {}
+  };
+  connect();
 }
 
 function appendMessage(role, text, toolEvents = []) {
@@ -311,6 +332,29 @@ async function sendPrompt(message) {
   state.busy = true;
   el("btn-send").disabled = true;
   appendMessage("user", text);
+
+  // Live thinking indicator with elapsed timer
+  const log = el("chat-log");
+  const pendingWrap = document.createElement("div");
+  pendingWrap.className = "msg assistant";
+  const pendingBubble = document.createElement("div");
+  pendingBubble.className = "bubble thinking-bubble";
+  const spinner = document.createElement("span");
+  spinner.className = "spinner";
+  const label = document.createElement("span");
+  const startedAt = performance.now();
+  label.textContent = t().thinking("0.0");
+  pendingBubble.appendChild(spinner);
+  pendingBubble.appendChild(label);
+  pendingWrap.appendChild(pendingBubble);
+  log.appendChild(pendingWrap);
+  log.scrollTop = log.scrollHeight;
+
+  const timer = setInterval(() => {
+    const sec = ((performance.now() - startedAt) / 1000).toFixed(1);
+    label.textContent = t().thinking(sec);
+  }, 200);
+
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
@@ -318,13 +362,20 @@ async function sendPrompt(message) {
       body: JSON.stringify({ message: text }),
     });
     const data = await res.json();
+    clearInterval(timer);
+    pendingWrap.remove();
     if (!res.ok) {
-      appendMessage("assistant", `Error: ${data.detail || res.statusText}`);
+      const msg = data.detail || res.statusText;
+      appendMessage("assistant", `Error: ${msg}`);
+      showToast(t().cmd_err("Chat", msg), "err", 4000);
     } else {
       appendMessage("assistant", data.reply, data.tool_events);
     }
   } catch (err) {
+    clearInterval(timer);
+    pendingWrap.remove();
     appendMessage("assistant", `Request failed: ${err.message}`);
+    showToast(t().cmd_err("Chat", err.message), "err", 4000);
   } finally {
     state.busy = false;
     el("btn-send").disabled = false;
@@ -332,34 +383,50 @@ async function sendPrompt(message) {
   }
 }
 
-async function toggleMode(mode, enabled) {
+async function withButtonFeedback(btnId, displayLabel, fn) {
+  const btn = el(btnId);
+  if (btn) {
+    btn.classList.add("loading");
+    btn.disabled = true;
+  }
+  showToast(t().sending_cmd(displayLabel), "info", 1600);
   try {
+    await fn();
+    showToast(t().cmd_ok(displayLabel), "ok", 2200);
+  } catch (err) {
+    showToast(t().cmd_err(displayLabel, err.message), "err", 4500);
+    appendMessage("assistant", `${displayLabel} error: ${err.message}`);
+  } finally {
+    if (btn) {
+      btn.classList.remove("loading");
+      btn.disabled = false;
+    }
+    pollStatus();
+  }
+}
+
+async function toggleMode(mode, enabled, btnId, displayLabel) {
+  await withButtonFeedback(btnId, displayLabel, async () => {
     const res = await fetch("/api/mode", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mode, enabled }),
     });
     const data = await res.json();
-    if (!res.ok) appendMessage("assistant", `Mode error (${mode}): ${data.detail || res.statusText}`);
-    pollStatus();
-  } catch (err) {
-    appendMessage("assistant", `Mode request failed: ${err.message}`);
-  }
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+  });
 }
 
-async function quickAction(action) {
-  try {
+async function quickAction(action, btnId, displayLabel) {
+  await withButtonFeedback(btnId, displayLabel, async () => {
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action }),
     });
     const data = await res.json();
-    if (!res.ok) appendMessage("assistant", `Action error: ${data.detail || res.statusText}`);
-    pollStatus();
-  } catch (err) {
-    appendMessage("assistant", `Action failed: ${err.message}`);
-  }
+    if (!res.ok) throw new Error(data.detail || res.statusText);
+  });
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -385,10 +452,12 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   el("btn-stop").addEventListener("click", async () => {
-    const res = await fetch("/api/stop", { method: "POST" });
-    const data = await res.json();
-    appendMessage("assistant", t().stop_executed(data.reason));
-    pollStatus();
+    await withButtonFeedback("btn-stop", t().stop, async () => {
+      const res = await fetch("/api/stop", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      appendMessage("assistant", t().stop_executed(data.reason));
+    });
   });
 
   el("btn-reset").addEventListener("click", async () => {
@@ -397,39 +466,35 @@ window.addEventListener("DOMContentLoaded", () => {
     appendMessage("assistant", t().new_chat_msg);
   });
 
-  el("btn-theremin").addEventListener("click", () => toggleMode("theremin", !state.modes.theremin));
-  el("btn-laser").addEventListener("click", () => toggleMode("laser_track", !state.modes.laser_track));
-  el("btn-flashlight").addEventListener("click", () => toggleMode("flashlight", !state.modes.flashlight));
-  el("btn-reflex").addEventListener("click", () => toggleMode("reflex", !state.modes.reflex));
-  el("btn-padd").addEventListener("click", () => toggleMode("padd", !(state.modes.padd === true)));
+  el("btn-theremin").addEventListener("click", () => toggleMode("theremin", !state.modes.theremin, "btn-theremin", t().btn_theremin));
+  el("btn-flashlight").addEventListener("click", () => toggleMode("flashlight", !state.modes.flashlight, "btn-flashlight", t().btn_flashlight));
+  el("btn-reflex").addEventListener("click", () => toggleMode("reflex", !state.modes.reflex, "btn-reflex", t().btn_reflex));
+  el("btn-padd").addEventListener("click", () => toggleMode("padd", !(state.modes.padd === true), "btn-padd", t().btn_padd));
 
-  el("btn-wake").addEventListener("click", () => quickAction("wake"));
-  el("btn-relax").addEventListener("click", () => quickAction("relax"));
-  el("btn-quack").addEventListener("click", () => toggleMode("quack", true));
-  el("btn-shake").addEventListener("click", () => quickAction("shake_head"));
-  el("btn-greet").addEventListener("click", () => quickAction("greet"));
+  el("btn-wake").addEventListener("click", () => quickAction("wake", "btn-wake", t().btn_wake));
+  el("btn-stand").addEventListener("click", () => quickAction("stand", "btn-stand", t().btn_stand));
+  el("btn-relax").addEventListener("click", () => quickAction("relax", "btn-relax", t().btn_relax));
+  el("btn-quack").addEventListener("click", () => toggleMode("quack", true, "btn-quack", t().btn_quack));
+  el("btn-shake").addEventListener("click", () => quickAction("shake_head", "btn-shake", t().btn_shake));
+  el("btn-greet").addEventListener("click", () => quickAction("greet", "btn-greet", t().btn_greet));
 
   el("btn-duckctl").addEventListener("click", async () => {
     const opening = !state.modes.duckctl;
-    try {
+    await withButtonFeedback("btn-duckctl", t().btn_duckctl, async () => {
       const res = await fetch(opening ? "/api/duckctl/open" : "/api/duckctl/close", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
       const data = await res.json();
-      if (!res.ok) {
-        appendMessage("assistant", `duckctl error: ${data.detail || res.statusText}`);
-      } else if (opening) {
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      if (opening) {
         appendMessage("assistant", t().duckctl_opened(data.url || "(started)"));
         if (data.url) window.open(data.url, "_blank", "noopener");
       } else {
         appendMessage("assistant", t().duckctl_closed);
       }
-      pollStatus();
-    } catch (err) {
-      appendMessage("assistant", `duckctl failed: ${err.message}`);
-    }
+    });
   });
 
   el("btn-mock-hand").addEventListener("click", async () => {
@@ -443,8 +508,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   sendHeartbeat();
   pollStatus();
-  pollCamera();
+  startCameraStream();
   setInterval(sendHeartbeat, 1000);
   setInterval(pollStatus, 800);
-  setInterval(pollCamera, 350);
 });

@@ -12,10 +12,6 @@ log = logging.getLogger(__name__)
 
 # Strict static allowlist of native 0.25.0 commands. LLM input is never interpolated into shell strings.
 ALLOWLISTED_MODES: dict[tuple[str, bool], list[str]] = {
-    ("theremin", True): ["robotctl", "theremin", "on"],
-    ("theremin", False): ["robotctl", "theremin", "off"],
-    ("laser_track", True): ["robotctl", "laser-track", "on"],
-    ("laser_track", False): ["robotctl", "laser-track", "off"],
     ("flashlight", True): ["robotctl", "flashlight", "on"],
     ("flashlight", False): ["robotctl", "flashlight", "off"],
 }
@@ -44,6 +40,7 @@ class SshTunnelManager:
         self.local_web_port: int = 0
         self.local_signal_port: int = 0
         self._proc: subprocess.Popen[Any] | None = None
+        self._theremin_proc: subprocess.Popen[Any] | None = None
 
     @property
     def destination(self) -> str:
@@ -99,6 +96,7 @@ class SshTunnelManager:
             return False
 
     def stop_tunnel(self) -> None:
+        self._stop_theremin_local()
         if self._proc and self._proc.poll() is None:
             self._proc.terminate()
             try:
@@ -106,6 +104,15 @@ class SshTunnelManager:
             except subprocess.TimeoutExpired:
                 self._proc.kill()
         self._proc = None
+
+    def _stop_theremin_local(self) -> None:
+        if self._theremin_proc and self._theremin_proc.poll() is None:
+            self._theremin_proc.terminate()
+            try:
+                self._theremin_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._theremin_proc.kill()
+        self._theremin_proc = None
 
     async def run_remote(self, argv: list[str], timeout_s: float = 8.0) -> dict[str, Any]:
         """Run a fixed command list over passwordless SSH without shell expansion."""
@@ -139,6 +146,8 @@ class SshTunnelManager:
         }
 
     async def set_mode(self, mode: str, enabled: bool) -> dict[str, Any]:
+        if mode == "theremin":
+            return await self._set_theremin(enabled)
         argv = ALLOWLISTED_MODES.get((mode, enabled))
         if not argv:
             raise ValueError(f"Unsupported native mode: {mode!r}")
@@ -146,6 +155,34 @@ class SshTunnelManager:
         if not res["ok"]:
             raise RuntimeError(res["stderr"] or res["stdout"] or f"Failed to run {' '.join(argv)}")
         return {"ok": True, "mode": mode, "enabled": enabled, "output": res["stdout"]}
+
+    async def _set_theremin(self, enabled: bool) -> dict[str, Any]:
+        if not enabled:
+            self._stop_theremin_local()
+            res = await self.run_remote(["robotctl", "theremin", "--off"], timeout_s=5.0)
+            if not res["ok"]:
+                raise RuntimeError(res["stderr"] or res["stdout"] or "robotctl theremin --off failed")
+            return {"ok": True, "mode": "theremin", "enabled": False}
+
+        if self._theremin_proc and self._theremin_proc.poll() is None:
+            return {"ok": True, "mode": "theremin", "enabled": True}
+
+        cmd = [
+            "ssh",
+            "-tt",
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=4",
+            "-o", "StrictHostKeyChecking=accept-new",
+            self.destination,
+            "robotctl theremin",
+        ]
+        self._theremin_proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        await asyncio.sleep(0.6)
+        if self._theremin_proc.poll() is not None:
+            err = (self._theremin_proc.stderr.read() if self._theremin_proc.stderr else "").strip()
+            self._theremin_proc = None
+            raise RuntimeError(err or "robotctl theremin exited immediately (check [theremin] enabled = true in robotd.toml)")
+        return {"ok": True, "mode": "theremin", "enabled": True}
 
     async def quack(self) -> dict[str, Any]:
         res = await self.run_remote(["robotctl", "quack"])

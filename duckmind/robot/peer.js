@@ -154,6 +154,9 @@ async ({host, serial, signal_port, state_hz = 10, frame_max_side = 768}) => {
   ws.onerror = () => fail('Signalling WebSocket error');
   ws.onclose = () => fail('Signalling WebSocket closed');
 
+  let captureCanvas = null;
+  let captureCtx = null;
+
   window.__duckPeer = {
     rpc,
     captureFrame: () => {
@@ -161,11 +164,16 @@ async ({host, serial, signal_port, state_hz = 10, frame_max_side = 768}) => {
       const w = video.videoWidth;
       const h = video.videoHeight;
       const scale = Math.min(1, frame_max_side / Math.max(w, h));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(w * scale));
-      canvas.height = Math.max(1, Math.round(h * scale));
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      const url = canvas.toDataURL('image/jpeg', 0.85);
+      const tw = Math.max(1, Math.round(w * scale));
+      const th = Math.max(1, Math.round(h * scale));
+      if (!captureCanvas || captureCanvas.width !== tw || captureCanvas.height !== th) {
+        captureCanvas = document.createElement('canvas');
+        captureCanvas.width = tw;
+        captureCanvas.height = th;
+        captureCtx = captureCanvas.getContext('2d');
+      }
+      captureCtx.drawImage(video, 0, 0, tw, th);
+      const url = captureCanvas.toDataURL('image/jpeg', 0.75);
       return url.split(',')[1] || null;
     },
     close: () => {

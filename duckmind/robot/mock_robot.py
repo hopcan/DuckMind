@@ -22,6 +22,7 @@ class MockRobot(RobotBackend):
         self.homed = True
         self.enabled = True
         self.posture = "standing"
+        self.policy = "walk"
         self.gaze = "center"
         self.x = 0.0
         self.y = 0.0
@@ -82,6 +83,8 @@ class MockRobot(RobotBackend):
             "error": None,
             "telemetry_age_s": 0.02,
             "posture": self.posture,
+            "policy": self.policy,
+            "policy_mode": "walk",
             "gaze": self.gaze,
             "homed": self.homed,
             "enabled": self.enabled,
@@ -152,8 +155,9 @@ class MockRobot(RobotBackend):
     async def sit(self) -> dict[str, Any]:
         await asyncio.sleep(0.05)
         self.posture = "sitting"
+        self.policy = "sit"
         self.action_log.append({"action": "sit", "t": time.monotonic()})
-        return {"accepted": True, "posture": "sitting"}
+        return {"accepted": True, "posture": "sitting", "policy": "sit"}
 
     async def wake(self) -> dict[str, Any]:
         await asyncio.sleep(0.05)
@@ -164,25 +168,27 @@ class MockRobot(RobotBackend):
         if not self.enabled:
             self.enabled = True
             steps.append("enable")
-        if self.posture != "standing":
-            self.posture = "standing"
-            steps.append("stand")
         self.action_log.append({"action": "wake", "steps": steps, "t": time.monotonic()})
-        return {"accepted": True, "steps": steps, "homed": True, "enabled": True, "posture": "standing"}
+        return {"accepted": True, "steps": steps, "homed": True, "enabled": True, "policy": self.policy}
 
     async def relax(self) -> dict[str, Any]:
         await self.stop()
         self.enabled = False
+        self.policy = "limp"
         self.action_log.append({"action": "relax", "t": time.monotonic()})
-        return {"accepted": True, "enabled": False}
+        return {"accepted": True, "enabled": False, "policy": "limp"}
 
     async def stand(self) -> dict[str, Any]:
+        steps = []
         if not self.homed or not self.enabled:
-            return await self.wake()
+            wake_res = await self.wake()
+            steps.extend(wake_res["steps"])
         await asyncio.sleep(0.05)
         self.posture = "standing"
-        self.action_log.append({"action": "stand", "t": time.monotonic()})
-        return {"accepted": True, "posture": "standing"}
+        self.policy = "walk"
+        steps.append("pose_release")
+        self.action_log.append({"action": "stand", "policy": "walk", "t": time.monotonic()})
+        return {"accepted": True, "posture": "standing", "policy": "walk", "steps": steps}
 
     async def chirp(self) -> dict[str, Any]:
         self.action_log.append({"action": "chirp", "t": time.monotonic()})

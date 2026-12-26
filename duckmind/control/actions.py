@@ -139,11 +139,6 @@ class ActionExecutor:
         if mode not in NATIVE_MODES:
             raise ValueError(f"Unsupported mode {mode!r}; expected one of {NATIVE_MODES}")
         async with self.safety.lock:
-            # Ensure theremin and laser_track are mutually exclusive
-            if enabled and mode == "theremin" and self.robot.status().get("native_modes", {}).get("laser_track"):
-                await self.robot.set_mode("laser_track", False)
-            elif enabled and mode == "laser_track" and self.robot.status().get("native_modes", {}).get("theremin"):
-                await self.robot.set_mode("theremin", False)
             return await self.robot.set_mode(mode, enabled)
 
     async def inspect_scene(self, question: str) -> dict[str, Any]:

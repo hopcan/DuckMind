@@ -22,18 +22,30 @@ async def test_composite_shake_head_and_greet():
     assert "quack" in logged
 
 
-async def test_theremin_and_laser_are_mutually_exclusive():
+async def test_stand_enters_walk_policy_and_wake_enables_only():
     robot = MockRobot()
     await robot.connect()
+    robot.homed = False
+    robot.enabled = False
+    robot.posture = "sitting"
+    robot.policy = "sit"
+
     safety = SafetyController(robot, MotionConfig())
     actions = ActionExecutor(robot, safety)
 
-    await actions.set_mode("theremin", True)
-    assert robot.active_modes["theremin"] is True
+    res_wake = await actions.execute_sequence([{"action": "wake"}])
+    assert res_wake["ok"] is True
+    assert robot.homed is True
+    assert robot.enabled is True
 
-    await actions.set_mode("laser_track", True)
-    assert robot.active_modes["laser_track"] is True
-    assert robot.active_modes["theremin"] is False
+    res_stand = await actions.execute_sequence([{"action": "stand"}])
+    assert res_stand["ok"] is True
+    assert robot.posture == "standing"
+    assert robot.policy == "walk"
+
+    res_relax = await actions.execute_sequence([{"action": "relax"}])
+    assert res_relax["ok"] is True
+    assert robot.enabled is False
 
 
 async def test_tof_reflex_triggers_debounces_and_rearms():

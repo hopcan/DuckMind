@@ -52,13 +52,13 @@ async def test_heartbeat_expiry_aborts_motion():
     assert "heartbeat" in (res["stopped_early"] or "").lower()
 
 
-async def test_emergency_stop_disables_laser_track():
+async def test_emergency_stop_disables_theremin():
     robot = MockRobot()
     await robot.connect()
-    await robot.set_mode("laser_track", True)
+    await robot.set_mode("theremin", True)
     safety = SafetyController(robot, MotionConfig())
 
     res = await safety.emergency_stop("Test stop")
     assert res["stopped"] is True
-    assert "laser_track" in res["disabled_modes"]
-    assert robot.active_modes["laser_track"] is False
+    assert "theremin" in res["disabled_modes"]
+    assert robot.active_modes["theremin"] is False

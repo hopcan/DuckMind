@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 LOOK_DIRECTIONS = ("up", "down", "left", "right", "center")
-NATIVE_MODES = ("theremin", "laser_track", "flashlight")
+NATIVE_MODES = ("theremin", "flashlight")
 
 LOOK_TARGETS: dict[str, dict[str, float]] = {
     "up": {"x": 1.0, "y": 0.0, "z": 0.5, "neck_pitch": 0.0},

@@ -13,7 +13,7 @@ from ..robot.base import RobotBackend
 log = logging.getLogger(__name__)
 
 # Native modes that actively command head/legs/audio and conflict with direct motion
-CONFLICTING_MODES = ("theremin", "laser_track")
+CONFLICTING_MODES = ("theremin",)
 
 
 def center_upper_tof_min_m(tof: dict[str, Any], *, full_width: bool = False) -> float | None:
