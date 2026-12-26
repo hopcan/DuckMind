@@ -73,6 +73,16 @@ class MockRobot(RobotBackend):
         }
 
     def status(self) -> dict[str, Any]:
+        if not self.connected:
+            control_mode = "offline"
+        elif not self.homed and not self.enabled:
+            control_mode = "limp"
+        elif self.policy == "held" or (self.homed and not self.enabled):
+            control_mode = "held"
+        elif self.posture == "sitting" or self.policy == "sit":
+            control_mode = "sit"
+        else:
+            control_mode = "walk"
         return {
             "mode": "mock",
             "connected": self.connected,
@@ -84,6 +94,7 @@ class MockRobot(RobotBackend):
             "telemetry_age_s": 0.02,
             "posture": self.posture,
             "policy": self.policy,
+            "control_mode": control_mode,
             "policy_mode": "walk",
             "gaze": self.gaze,
             "homed": self.homed,

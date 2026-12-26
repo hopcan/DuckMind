@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DuckMind — Jetson Thor × MicroDuck 0.25.0</title>
   <link rel="icon" type="image/png" href="/static/microduck.png" />
-  <link rel="stylesheet" href="/static/app.css?v=6" />
+  <link rel="stylesheet" href="/static/app.css?v=7" />
 </head>
 <body>
   <header class="topbar">
@@ -75,6 +75,64 @@
         </div>
       </div>
 
+      <div class="card manual-card">
+        <div class="card-head">
+          <h2 data-i18n="manual_title">Manual Control Pad</h2>
+          <span class="badge" id="manual-mode-badge">Mode: --</span>
+        </div>
+
+        <div class="mode-bar" id="mode-bar">
+          <button class="mode-pill" data-target="limp" id="mode-limp" data-i18n="mode_limp">💤 Limp</button>
+          <button class="mode-pill" data-target="held" id="mode-held" data-i18n="mode_held">🧊 Hold</button>
+          <button class="mode-pill" data-target="walk" id="mode-walk" data-i18n="mode_walk">🧍 Walk</button>
+          <button class="mode-pill" data-target="sit" id="mode-sit" data-i18n="mode_sit">🪑 Sit</button>
+        </div>
+
+        <div class="pad-grid">
+          <div class="pad-group">
+            <div class="pad-head">
+              <span data-i18n="pad_move">Locomotion</span>
+              <select id="move-duration" class="dur-select" title="Duration">
+                <option value="1">1s</option>
+                <option value="2" selected>2s</option>
+                <option value="3">3s</option>
+              </select>
+            </div>
+            <div class="dpad" id="dpad-move">
+              <span></span>
+              <button class="dpad-btn" id="pad-forward" data-move="forward">⬆️</button>
+              <span></span>
+              <button class="dpad-btn" id="pad-left" data-move="turn_left">↪️</button>
+              <button class="dpad-btn stop-mini" id="pad-stop">⏹</button>
+              <button class="dpad-btn" id="pad-right" data-move="turn_right">↩️</button>
+              <span></span>
+              <button class="dpad-btn" id="pad-back" data-move="back">⬇️</button>
+              <span></span>
+            </div>
+            <p class="pad-hint" id="hint-move"></p>
+          </div>
+
+          <div class="pad-group">
+            <div class="pad-head">
+              <span data-i18n="pad_head">Head Gaze</span>
+              <span class="badge" id="head-gaze-badge">center</span>
+            </div>
+            <div class="dpad" id="dpad-head">
+              <span></span>
+              <button class="dpad-btn" id="pad-look-up" data-look="look_up">⬆️</button>
+              <span></span>
+              <button class="dpad-btn" id="pad-look-left" data-look="look_left">⬅️</button>
+              <button class="dpad-btn" id="pad-look-center" data-look="look_center">🎯</button>
+              <button class="dpad-btn" id="pad-look-right" data-look="look_right">➡️</button>
+              <span></span>
+              <button class="dpad-btn" id="pad-look-down" data-look="look_down">⬇️</button>
+              <span></span>
+            </div>
+            <p class="pad-hint" id="hint-head"></p>
+          </div>
+        </div>
+      </div>
+
       <div class="card log-card">
         <div class="card-head">
           <h2 data-i18n="logs_title">Live Logs</h2>
@@ -113,6 +171,6 @@
   </main>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

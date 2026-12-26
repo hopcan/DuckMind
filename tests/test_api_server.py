@@ -91,3 +91,21 @@ def test_live_logs_endpoint_and_clear():
         assert client.get("/api/logs").json()["entries"] == []
 
 
+def test_control_mode_transitions():
+    with _make_client() as client:
+        assert client.get("/api/status").json()["robot"]["control_mode"] == "walk"
+
+        assert client.post("/api/action", json={"action": "sit"}).status_code == 200
+        assert client.get("/api/status").json()["robot"]["control_mode"] == "sit"
+
+        assert client.post("/api/action", json={"action": "hold"}).status_code == 200
+        assert client.get("/api/status").json()["robot"]["control_mode"] == "held"
+
+        assert client.post("/api/action", json={"action": "relax"}).status_code == 200
+        assert client.get("/api/status").json()["robot"]["control_mode"] == "limp"
+
+        assert client.post("/api/action", json={"action": "stand"}).status_code == 200
+        assert client.get("/api/status").json()["robot"]["control_mode"] == "walk"
+
+
+

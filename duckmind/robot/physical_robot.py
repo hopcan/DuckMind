@@ -61,7 +61,21 @@ class PhysicalRobot(RobotBackend):
         state = (peer.state if peer else {}) or {}
         safety = state.get("safety") or {}
         telemetry_age = round(time.monotonic() - peer.state_at, 2) if (peer and peer.state_at) else None
-        posture = "sitting" if (state.get("policy") == "sit" or (peer and peer.policies.get("sitting"))) else "standing"
+        homed = peer.policies.get("homed") if peer else None
+        enabled = peer.policies.get("enabled") if peer else None
+        raw_policy = state.get("policy")
+        is_sitting = raw_policy == "sit" or (peer is not None and peer.policies.get("sitting") is True)
+        if not connected:
+            control_mode = "offline"
+        elif safety.get("limp") is True or (homed is False and not enabled):
+            control_mode = "limp"
+        elif raw_policy == "held" or (homed is True and enabled is False):
+            control_mode = "held"
+        elif is_sitting:
+            control_mode = "sit"
+        else:
+            control_mode = "walk"
+        posture = "sitting" if is_sitting else "standing"
         return {
             "mode": "physical",
             "connected": connected,
@@ -72,11 +86,12 @@ class PhysicalRobot(RobotBackend):
             "error": (peer.last_error if peer else None) or self._connect_error,
             "telemetry_age_s": telemetry_age,
             "posture": posture,
-            "policy": state.get("policy"),
+            "policy": raw_policy,
+            "control_mode": control_mode,
             "policy_mode": peer.policies.get("mode") if peer else None,
             "gaze": self.gaze,
-            "homed": peer.policies.get("homed") if peer else None,
-            "enabled": peer.policies.get("enabled") if peer else None,
+            "homed": homed,
+            "enabled": enabled,
             "safety": safety,
             "battery_percent": state.get("battery_percent") or (peer.health.get("battery_percent") if peer else None),
             "cpu_temp_c": state.get("cpu_temp_c") or (peer.health.get("cpu_temp_c") if peer else None),

@@ -12,6 +12,19 @@ const I18N = {
     cmd_err: (label, err) => `❌ ${label} failed: ${err}`,
     logs_title: "Live Logs",
     clear_logs: "Clear",
+    manual_title: "Manual Control Pad",
+    mode_limp: "💤 Limp",
+    mode_held: "🧊 Hold",
+    mode_walk: "🧍 Walk",
+    mode_sit: "🪑 Sit",
+    pad_move: "Locomotion",
+    pad_head: "Head Gaze",
+    mode_badge: (m) => `Mode: ${m}`,
+    hint_move_ok: "Ready (Walk mode)",
+    hint_move_lock: (m) => `Locked in ${m} — switch to Walk`,
+    hint_head_ok: "Ready (Walk / Sit)",
+    hint_head_lock: (m) => `Locked in ${m} — switch to Walk or Sit`,
+    hint_duckctl: "Paused while duckctl is active",
     tof_title: "8×8 ToF Depth",
     tof_offline: "ToF offline",
     tof_no_target: "No target",
@@ -72,6 +85,19 @@ const I18N = {
     cmd_err: (label, err) => `❌ ${label} 失败：${err}`,
     logs_title: "实时日志",
     clear_logs: "清空",
+    manual_title: "手动控制台（模式联动）",
+    mode_limp: "💤 断电",
+    mode_held: "🧊 保持姿态",
+    mode_walk: "🧍 行走站立",
+    mode_sit: "🪑 坐下",
+    pad_move: "行走与转向",
+    pad_head: "头部姿态",
+    mode_badge: (m) => `当前模式: ${m}`,
+    hint_move_ok: "可控制行走与转向",
+    hint_move_lock: (m) => `${m} 模式下锁定，请先切到「行走站立」`,
+    hint_head_ok: "可控制头部朝向",
+    hint_head_lock: (m) => `${m} 模式下锁定，请切到「行走站立」或「坐下」`,
+    hint_duckctl: "duckctl 接管中，已锁定",
     tof_title: "8×8 ToF 深度图",
     tof_offline: "ToF 未连接",
     tof_no_target: "无目标",
@@ -130,6 +156,7 @@ function detectInitialLang() {
 const state = {
   lang: detectInitialLang(),
   modes: { theremin: false, flashlight: false, reflex: false, padd: null, duckctl: false },
+  controlMode: "offline",
   mockHand: false,
   busy: false,
   frameCount: 0,
@@ -242,6 +269,42 @@ function updateToggleButtons(robot, reflex, duckctl, isMock) {
   }
 }
 
+function updateManualPad(robot, duckctl) {
+  const dict = t();
+  const connected = !!robot.connected;
+  const duckctlOn = !!(duckctl && duckctl.running);
+  const mode = connected ? (robot.control_mode || "walk") : "offline";
+  state.controlMode = mode;
+
+  el("manual-mode-badge").textContent = dict.mode_badge(mode);
+  el("head-gaze-badge").textContent = robot.gaze || "center";
+
+  document.querySelectorAll("#mode-bar .mode-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.target === mode);
+    btn.disabled = !connected || duckctlOn;
+  });
+
+  const canMove = connected && !duckctlOn && mode === "walk";
+  const canHead = connected && !duckctlOn && (mode === "walk" || mode === "sit");
+
+  document.querySelectorAll("#dpad-move [data-move]").forEach((btn) => {
+    btn.disabled = !canMove;
+  });
+  el("pad-stop").disabled = !connected || duckctlOn;
+
+  document.querySelectorAll("#dpad-head [data-look]").forEach((btn) => {
+    btn.disabled = !canHead;
+  });
+
+  if (duckctlOn) {
+    el("hint-move").textContent = dict.hint_duckctl;
+    el("hint-head").textContent = dict.hint_duckctl;
+  } else {
+    el("hint-move").textContent = canMove ? dict.hint_move_ok : dict.hint_move_lock(mode);
+    el("hint-head").textContent = canHead ? dict.hint_head_ok : dict.hint_head_lock(mode);
+  }
+}
+
 function renderStatus(data) {
   const dict = t();
   const r = data.robot || {};
@@ -250,9 +313,10 @@ function renderStatus(data) {
   setPill("pill-llm", `LLM: ${m.llm?.model || "?"} ${m.llm?.ready ? "✓" : "✗"}`, !!m.llm?.ready);
   setPill("pill-vlm", `VLM: ${m.vlm?.model || "off"} ${m.vlm?.ready ? "✓" : "✗"}`, m.vlm?.enabled ? !!m.vlm?.ready : null);
   setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
-  setPill("pill-posture", dict.pill_posture(r.policy || r.posture || "--", r.gaze || "--"), null);
+  setPill("pill-posture", dict.pill_posture(r.control_mode || r.policy || r.posture || "--", r.gaze || "--"), null);
   renderTof(r.tof);
   updateToggleButtons(r, data.reflex, data.duckctl, data.mock);
+  updateManualPad(r, data.duckctl);
 }
 
 async function pollLogs() {
@@ -454,12 +518,14 @@ async function toggleMode(mode, enabled, btnId, displayLabel) {
   });
 }
 
-async function quickAction(action, btnId, displayLabel) {
+async function quickAction(action, btnId, displayLabel, durationSeconds = null) {
   await withButtonFeedback(btnId, displayLabel, async () => {
+    const body = { action };
+    if (durationSeconds != null) body.duration_seconds = durationSeconds;
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify(body),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || res.statusText);
@@ -552,6 +618,37 @@ window.addEventListener("DOMContentLoaded", () => {
   el("btn-clear-logs").addEventListener("click", async () => {
     await fetch("/api/logs/clear", { method: "POST" });
     el("log-box").innerHTML = "";
+  });
+
+  // Mode switcher bar
+  el("mode-limp").addEventListener("click", () => quickAction("relax", "mode-limp", t().mode_limp));
+  el("mode-held").addEventListener("click", () => {
+    const act = state.controlMode === "limp" ? "wake" : "hold";
+    quickAction(act, "mode-held", t().mode_held);
+  });
+  el("mode-walk").addEventListener("click", () => quickAction("stand", "mode-walk", t().mode_walk));
+  el("mode-sit").addEventListener("click", () => quickAction("sit", "mode-sit", t().mode_sit));
+
+  // Locomotion D-Pad
+  document.querySelectorAll("#dpad-move [data-move]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const dur = parseFloat(el("move-duration").value || "2");
+      quickAction(btn.dataset.move, btn.id, `${btn.dataset.move} (${dur}s)`, dur);
+    });
+  });
+  el("pad-stop").addEventListener("click", async () => {
+    await withButtonFeedback("pad-stop", t().stop, async () => {
+      const res = await fetch("/api/stop", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+    });
+  });
+
+  // Head Gaze D-Pad
+  document.querySelectorAll("#dpad-head [data-look]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      quickAction(btn.dataset.look, btn.id, btn.dataset.look);
+    });
   });
 
   sendHeartbeat();
