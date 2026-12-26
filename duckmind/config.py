@@ -49,7 +49,7 @@ class LlmConfig(BaseModel):
 class VlmConfig(BaseModel):
     enabled: bool = True
     base_url: str = "http://127.0.0.1:11434/v1"
-    model: str = "qwen2.5vl:32b"
+    model: str = "qwen3-vl:8b"
     api_key_env: str | None = None
     max_tokens: int = Field(default=256, ge=32, le=2048)
     max_image_side: int = Field(default=768, ge=128, le=2048)
