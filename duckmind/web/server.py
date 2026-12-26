@@ -173,6 +173,7 @@ def create_app(
             "robot": robot.status(),
             "models": models.status(),
             "reflex": reflex.status(),
+            "detection": actions.last_detection,
             "duckctl": duckctl.status(),
             "safety": {
                 "is_moving": safety.is_moving,

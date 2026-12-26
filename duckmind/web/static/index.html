@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DuckMind — Jetson Thor × MicroDuck 0.25.0</title>
   <link rel="icon" type="image/png" href="/static/microduck.png" />
-  <link rel="stylesheet" href="/static/app.css?v=8" />
+  <link rel="stylesheet" href="/static/app.css?v=9" />
 </head>
 <body>
   <header class="topbar">
@@ -38,6 +38,7 @@
         </div>
         <div class="camera-wrap">
           <img id="camera-img" alt="Robot POV" />
+          <canvas id="camera-overlay" class="camera-overlay"></canvas>
           <div id="camera-placeholder" class="placeholder" data-i18n="camera_placeholder">Waiting for camera stream…</div>
         </div>
       </div>
@@ -164,6 +165,6 @@
   </main>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

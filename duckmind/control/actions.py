@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
+import time
 from typing import Any
+
+from PIL import Image
 
 from ..models.vision import VisionClient
 from ..robot.base import LOOK_DIRECTIONS, NATIVE_MODES, RobotBackend
@@ -17,46 +21,86 @@ log = logging.getLogger(__name__)
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
 
-def _parse_approach_vlm(answer: str) -> dict[str, Any]:
-    """Parse structured JSON from VLM, with graceful text fallback."""
+def _resized_dimensions(jpeg_bytes: bytes, max_side: int) -> tuple[int, int]:
+    """Return the (width, height) that VisionClient.inspect sends to the VLM."""
+    try:
+        with Image.open(io.BytesIO(jpeg_bytes)) as img:
+            w, h = img.size
+        longest = max(w, h)
+        if longest > max_side and max_side > 0:
+            scale = max_side / float(longest)
+            return max(1, int(w * scale)), max(1, int(h * scale))
+        return max(1, w), max(1, h)
+    except Exception:
+        return 640, 360
+
+
+def _normalize_bbox(raw_bbox: Any, img_w: int, img_h: int) -> list[float] | None:
+    """Normalize [x1, y1, x2, y2] from [0,1], [0,1000], or pixel coords into [0,1]."""
+    if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(v) for v in raw_bbox)
+    except (TypeError, ValueError):
+        return None
+
+    max_val = max(abs(x1), abs(y1), abs(x2), abs(y2))
+    if max_val <= 1.01:
+        nx1, ny1, nx2, ny2 = x1, y1, x2, y2
+    elif max_val > max(img_w, img_h) * 1.05 and max_val <= 1005.0:
+        nx1, ny1, nx2, ny2 = x1 / 1000.0, y1 / 1000.0, x2 / 1000.0, y2 / 1000.0
+    else:
+        nx1, ny1, nx2, ny2 = x1 / float(img_w), y1 / float(img_h), x2 / float(img_w), y2 / float(img_h)
+
+    nx1 = max(0.0, min(1.0, nx1))
+    ny1 = max(0.0, min(1.0, ny1))
+    nx2 = max(0.0, min(1.0, nx2))
+    ny2 = max(0.0, min(1.0, ny2))
+    if nx2 < nx1:
+        nx1, nx2 = nx2, nx1
+    if ny2 < ny1:
+        ny1, ny2 = ny2, ny1
+    if (nx2 - nx1) < 0.005 or (ny2 - ny1) < 0.005:
+        return None
+    return [round(nx1, 4), round(ny1, 4), round(nx2, 4), round(ny2, 4)]
+
+
+def _parse_approach_vlm(answer: str, img_w: int = 640, img_h: int = 360) -> dict[str, Any]:
+    """Parse VLM bounding-box JSON into normalized geometry metrics."""
     m = _JSON_BLOCK_RE.search(answer or "")
     if m:
         try:
             obj = json.loads(m.group(0))
             if isinstance(obj, dict):
-                return {
-                    "visible": bool(obj.get("visible", False)),
-                    "horizontal": str(obj.get("horizontal", "none")).lower().strip(),
-                    "distance": str(obj.get("distance", "none")).lower().strip(),
-                    "at_bottom": bool(obj.get("at_bottom", False)),
-                    "note": str(obj.get("note", "")).strip(),
-                }
-        except Exception:
-            pass
-    low = (answer or "").lower()
-    visible = not any(k in low for k in ("not visible", "no ", "cannot see", "don't see", "not_found"))
-    if "slight_left" in low or "slightly left" in low:
-        horiz = "slight_left"
-    elif "slight_right" in low or "slightly right" in low:
-        horiz = "slight_right"
-    elif "left" in low:
-        horiz = "left"
-    elif "right" in low:
-        horiz = "right"
-    elif "center" in low or "middle" in low or "ahead" in low:
-        horiz = "center"
-    else:
-        horiz = "none"
-    at_bottom = any(k in low for k in ("bottom edge", "bottom border", "cut off at the bottom", "touching the bottom", "at the bottom edge"))
-    if "arrived" in low or "very close" in low or at_bottom:
-        dist = "arrived"
-    elif "near" in low or "close" in low:
-        dist = "near"
-    elif visible:
-        dist = "far"
-    else:
-        dist = "none"
-    return {"visible": visible and horiz != "none", "horizontal": horiz, "distance": dist, "at_bottom": at_bottom, "note": answer[:120]}
+                visible = bool(obj.get("visible", False))
+                raw_bbox = obj.get("bbox_2d")
+                if raw_bbox is None:
+                    raw_bbox = obj.get("bbox")
+                bbox = _normalize_bbox(raw_bbox, img_w, img_h) if visible else None
+                note = str(obj.get("note", "")).strip()
+                if bbox is not None:
+                    x1, y1, x2, y2 = bbox
+                    w = x2 - x1
+                    h = y2 - y1
+                    cx = (x1 + x2) / 2.0
+                    cy = (y1 + y2) / 2.0
+                    return {
+                        "visible": True,
+                        "bbox": bbox,
+                        "cx": round(cx, 3),
+                        "cy": round(cy, 3),
+                        "w": round(w, 3),
+                        "h": round(h, 3),
+                        "y2": round(y2, 3),
+                        "area": round(w * h, 4),
+                        "offset": round(0.5 - cx, 3),
+                        "note": note,
+                    }
+                return {"visible": False, "bbox": None, "note": note}
+        except Exception as exc:
+            log.warning("Failed to parse approach VLM JSON (%s): %r", exc, answer[:160])
+    log.warning("approach_target VLM returned no valid bbox JSON: %r", (answer or "")[:160])
+    return {"visible": False, "bbox": None, "note": (answer or "")[:120]}
 
 TIMED_ACTIONS = {"forward", "back", "turn_left", "turn_right"}
 LOOK_ACTIONS = {f"look_{d}": d for d in LOOK_DIRECTIONS}
@@ -76,6 +120,7 @@ class ActionExecutor:
         self.robot = robot
         self.safety = safety
         self.vision = vision
+        self.last_detection: dict[str, Any] | None = None
 
     async def get_status(self) -> dict[str, Any]:
         st = self.robot.status()
@@ -271,15 +316,7 @@ class ActionExecutor:
         last_side = "left"
         last_turn_dir: str | None = None
         last_step_was_close_forward = False
-
-        prompt = (
-            f"Locate '{target}' in this robot camera image.\n"
-            'Reply with ONLY ONE JSON object (no markdown): '
-            '{"visible": true/false, "horizontal": "left"|"slight_left"|"center"|"slight_right"|"right"|"none", '
-            '"distance": "arrived"|"near"|"far"|"none", "at_bottom": true/false, "note": "short reason"}.\n'
-            f"Set \"at_bottom\": true ONLY if the bottom of '{target}' is literally touching or cut off by the very bottom edge (last row of pixels) of the image. If there is visible floor below it, set false.\n"
-            f"Set \"distance\": \"far\" if >60 cm away, \"near\" if 30-60 cm away, \"arrived\" ONLY if within ~30 cm right in front of the robot."
-        )
+        max_side = getattr(getattr(self.vision, "config", None), "max_image_side", 768)
 
         async with self.safety.lock:
             self.safety.clear_cancel()
@@ -298,42 +335,82 @@ class ActionExecutor:
                     break
 
                 jpeg = await self.robot.get_camera_jpeg()
+                img_w, img_h = _resized_dimensions(jpeg, max_side)
+                prompt = (
+                    f"Detect '{target}' in this {img_w}x{img_h} image.\n"
+                    'Reply with ONLY ONE JSON object (no markdown): '
+                    '{"visible": true, "bbox_2d": [x1, y1, x2, y2], "note": "short reason"}.\n'
+                    f"bbox_2d coordinates are pixel integers in [0, {img_w}] for x and [0, {img_h}] for y (top-left origin). "
+                    f"If '{target}' is not visible, reply {{\"visible\": false, \"bbox_2d\": null, \"note\": \"not visible\"}}."
+                )
                 vlm_res = await self.vision.inspect(jpeg, prompt)
-                obs = _parse_approach_vlm(vlm_res.get("answer", ""))
+                obs = _parse_approach_vlm(vlm_res.get("answer", ""), img_w=img_w, img_h=img_h)
                 nearest_m = center_upper_tof_min_m(self.robot.get_tof())
                 tof_cm = round(nearest_m * 100, 1) if nearest_m is not None else None
 
-                visible = obs["visible"]
-                horiz = obs["horizontal"]
-                dist = obs["distance"]
-                at_bottom = bool(obs.get("at_bottom", False))
+                visible = bool(obs.get("visible", False)) and obs.get("bbox") is not None
+                cx = float(obs.get("cx", 0.5)) if visible else None
+                y2 = float(obs.get("y2", 0.0)) if visible else None
+                w = float(obs.get("w", 0.0)) if visible else None
+                h = float(obs.get("h", 0.0)) if visible else None
+                area = float(obs.get("area", 0.0)) if visible else None
+                offset = float(obs.get("offset", 0.0)) if visible else None
+
+                bottom_arrived = visible and (y2 >= 0.92 and h >= 0.14)
+                size_arrived = visible and (h >= 0.38 or area >= 0.16)
+                tof_arrived = visible and (tof_cm is not None and tof_cm <= 25.0)
+                is_arrived = bottom_arrived or size_arrived or tof_arrived
+                is_near = visible and ((y2 >= 0.72) or (h >= 0.18))
+
+                self.last_detection = {
+                    "target": target,
+                    "visible": visible,
+                    "bbox": obs.get("bbox"),
+                    "cx": cx,
+                    "y2": y2,
+                    "w": w,
+                    "h": h,
+                    "area": area,
+                    "offset": offset,
+                    "arrived": is_arrived,
+                    "step": step,
+                    "updated_at": time.time(),
+                }
 
                 step_log: dict[str, Any] = {
                     "step": step,
                     "visible": visible,
-                    "horizontal": horiz,
-                    "distance": dist,
-                    "at_bottom": at_bottom,
+                    "bbox": obs.get("bbox"),
+                    "cx": cx,
+                    "y2": y2,
+                    "w": w,
+                    "h": h,
+                    "offset": offset,
+                    "near": is_near,
                     "tof_cm": tof_cm,
-                    "note": obs["note"],
+                    "note": obs.get("note", ""),
                     "moves": [],
                 }
 
-                if visible and (
-                    dist == "arrived"
-                    or (at_bottom and dist != "far")
-                    or (tof_cm is not None and tof_cm <= 25.0)
-                ):
+                if is_arrived:
                     arrived = True
-                    stop_reason = "Reached target (bottom border)" if at_bottom else "Reached target"
+                    if bottom_arrived:
+                        stop_reason = "Reached target (bottom border)"
+                    elif size_arrived:
+                        stop_reason = "Reached target (large in frame)"
+                    else:
+                        stop_reason = f"Reached target (ToF {tof_cm} cm)"
                     log.info(
-                        "approach_target('%s') step %d/%d: ARRIVED (dist=%s, at_bottom=%s, tof=%s cm)",
+                        "approach_target('%s') step %d/%d: ARRIVED (cx=%.2f y2=%.2f w=%.2f h=%.2f tof=%s cm) — %s",
                         target,
                         step,
                         steps_cap,
-                        dist,
-                        at_bottom,
+                        cx,
+                        y2,
+                        w,
+                        h,
                         tof_cm,
+                        stop_reason,
                     )
                     trace.append(step_log)
                     break
@@ -342,6 +419,7 @@ class ActionExecutor:
                     if last_step_was_close_forward:
                         arrived = True
                         stop_reason = "Reached target (disappeared under camera after close approach)"
+                        self.last_detection["arrived"] = True
                         log.info(
                             "approach_target('%s') step %d/%d: ARRIVED (disappeared under beak after forward step)",
                             target,
@@ -367,73 +445,86 @@ class ActionExecutor:
                     step_log["moves"].append(f"{search_act}(1.2s)")
                     log.info("approach_target('%s') step %d/%d: not visible -> %s(1.2s)", target, step, steps_cap, search_act)
                     await self.safety.run_timed_motion(search_act, 1.2)
-                    await asyncio.sleep(0.25)
+                    await asyncio.sleep(0.5)
                     trace.append(step_log)
                     continue
 
                 lost_count = 0
-                if horiz in ("left", "slight_left"):
+                assert offset is not None
+                if offset > 0.05:
                     last_side = "left"
-                elif horiz in ("right", "slight_right"):
+                elif offset < -0.05:
                     last_side = "right"
 
                 fwd = self.safety.motion_cfg.forward_speed_mps
                 turn = self.safety.motion_cfg.turn_speed_radps
-                planned: list[tuple[str, float, float, float]] = []
-                if horiz == "left":
-                    if dist == "near":
-                        planned.append(("turn_left", 0.0, turn, 1.2))
-                    else:
-                        planned.append(("arc_left", 0.45 * fwd, turn, 1.2))
-                elif horiz == "right":
-                    if dist == "near":
-                        planned.append(("turn_right", 0.0, -turn, 1.2))
-                    else:
-                        planned.append(("arc_right", 0.45 * fwd, -turn, 1.2))
-                elif horiz == "slight_left":
-                    planned.append(("arc_left", 0.8 * fwd, 0.75 * turn, 0.85 if dist == "near" else 1.2))
-                elif horiz == "slight_right":
-                    planned.append(("arc_right", 0.8 * fwd, -0.75 * turn, 0.85 if dist == "near" else 1.2))
-                else:
-                    planned.append(("forward", fwd, 0.0, 0.7 if dist == "near" else 1.25))
+                abs_off = abs(offset)
 
-                step_log["moves"] = [f"{lbl}({d}s)" for lbl, _vx, _vyaw, d in planned]
+                if abs_off <= 0.10:
+                    lbl = "forward"
+                    vx = fwd
+                    vyaw = 0.0
+                    dur = 0.70 if is_near else 1.20
+                else:
+                    err = min(1.0, (abs_off - 0.10) / 0.40)
+                    sign = 1.0 if offset > 0 else -1.0
+                    if is_near and abs_off > 0.22:
+                        lbl = "turn_left" if sign > 0 else "turn_right"
+                        vx = 0.0
+                        vyaw = sign * turn
+                        dur = 0.65 + 0.55 * err
+                    else:
+                        lbl = "arc_left" if sign > 0 else "arc_right"
+                        vx = fwd * (0.85 - 0.40 * err)
+                        vyaw = sign * turn * (0.45 + 0.55 * err)
+                        dur = min(1.25, (0.75 if is_near else 1.05) + 0.20 * err)
+
+                vx = round(vx, 3)
+                vyaw = round(vyaw, 3)
+                dur = round(dur, 2)
+                planned = [(lbl, vx, vyaw, dur)]
+                step_log["moves"] = [f"{lbl}(vx={vx}, vyaw={vyaw}, {dur}s)"]
                 log.info(
-                    "approach_target('%s') step %d/%d: horiz=%s dist=%s tof=%s cm -> %s",
+                    "approach_target('%s') step %d/%d: cx=%.2f y2=%.2f w=%.2f h=%.2f off=%+.2f near=%s tof=%s cm -> %s",
                     target,
                     step,
                     steps_cap,
-                    horiz,
-                    dist,
+                    cx,
+                    y2,
+                    w,
+                    h,
+                    offset,
+                    is_near,
                     tof_cm,
                     ", ".join(step_log["moves"]),
                 )
 
                 braked_early = False
                 moved_forward = False
-                for lbl, vx, vyaw, dur in planned:
+                for p_lbl, p_vx, p_vyaw, p_dur in planned:
                     if self.safety.is_cancelled():
                         stop_reason = "Cancelled by Stop"
                         break
-                    if vx > 0:
+                    if p_vx > 0:
                         moved_forward = True
-                    if vyaw > 0:
+                    if p_vyaw > 0:
                         last_turn_dir = "left"
-                    elif vyaw < 0:
+                    elif p_vyaw < 0:
                         last_turn_dir = "right"
-                    mres = await self.safety.run_timed_velocity(vx, vyaw, dur, label=lbl)
+                    mres = await self.safety.run_timed_velocity(p_vx, p_vyaw, p_dur, label=p_lbl)
                     if mres.get("stopped_early"):
                         early = str(mres["stopped_early"])
                         step_log["stopped_early"] = early
-                        if "ToF obstacle brake" in early and vx > 0:
+                        if "ToF obstacle brake" in early and p_vx > 0:
                             arrived = True
+                            self.last_detection["arrived"] = True
                             stop_reason = f"Reached target ({early})"
                         else:
                             stop_reason = early
                         braked_early = True
                         break
 
-                last_step_was_close_forward = moved_forward and (dist == "near" or (at_bottom and dist != "far"))
+                last_step_was_close_forward = moved_forward and is_near
                 trace.append(step_log)
                 if braked_early or stop_reason == "Cancelled by Stop":
                     break

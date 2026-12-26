@@ -167,10 +167,11 @@ async def test_approach_target_visual_servo_aligns_and_arrives():
 
     class SequenceVision:
         def __init__(self):
+            # Pixel-space 640x360 boxes: left -> center (far) -> bottom border + large height (arrived)
             self.replies = [
-                '{"visible": true, "horizontal": "left", "distance": "far", "note": "ball on left"}',
-                '{"visible": true, "horizontal": "center", "distance": "near", "note": "ball centered"}',
-                '{"visible": true, "horizontal": "center", "distance": "arrived", "note": "right in front"}',
+                '{"visible": true, "bbox_2d": [64, 150, 144, 210], "note": "ball on left"}',
+                '{"visible": true, "bbox_2d": [288, 160, 352, 220], "note": "ball centered"}',
+                '{"visible": true, "bbox_2d": [260, 260, 380, 345], "note": "ball at bottom"}',
             ]
 
         async def inspect(self, jpeg_bytes: bytes, question: str):
@@ -181,9 +182,12 @@ async def test_approach_target_visual_servo_aligns_and_arrives():
 
     assert res["arrived"] is True
     assert res["steps_taken"] == 3
-    assert res["trace"][0]["moves"] == ["arc_left(1.2s)"]
-    assert res["trace"][1]["moves"] == ["forward(0.7s)"]
+    assert res["trace"][0]["moves"][0].startswith("arc_left(")
+    assert res["trace"][1]["moves"][0].startswith("forward(")
     assert res["trace"][2]["moves"] == []
+    assert actions.last_detection is not None
+    assert actions.last_detection["arrived"] is True
+    assert actions.last_detection["bbox"] is not None
 
 
 async def test_approach_target_reverses_turn_when_overshot():
@@ -194,10 +198,11 @@ async def test_approach_target_reverses_turn_when_overshot():
 
     class OvershootVision:
         def __init__(self):
+            # Near & far right -> pure turn_right -> not visible -> reverse turn_left(1.2s) -> arrived
             self.replies = [
-                '{"visible": true, "horizontal": "right", "distance": "near", "note": "on right"}',
-                '{"visible": false, "horizontal": "none", "distance": "none", "note": "overshot right"}',
-                '{"visible": true, "horizontal": "center", "distance": "arrived", "note": "found back"}',
+                '{"visible": true, "bbox_2d": [0.75, 0.55, 0.95, 0.80], "note": "on right"}',
+                '{"visible": false, "bbox_2d": null, "note": "overshot right"}',
+                '{"visible": true, "bbox_2d": [0.35, 0.72, 0.65, 0.96], "note": "found back"}',
             ]
 
         async def inspect(self, jpeg_bytes: bytes, question: str):
@@ -207,7 +212,7 @@ async def test_approach_target_reverses_turn_when_overshot():
     res = await actions.approach_target("orange ball", max_steps=5)
 
     assert res["arrived"] is True
-    assert res["trace"][0]["moves"] == ["turn_right(1.2s)"]
+    assert res["trace"][0]["moves"][0].startswith("turn_right(")
     assert res["trace"][1]["moves"] == ["turn_left(1.2s)"]
     assert res["trace"][2]["moves"] == []
 
@@ -218,25 +223,30 @@ async def test_approach_target_stops_at_bottom_border_or_under_beak():
     await robot.connect()
     safety = SafetyController(robot, cfg.motion)
 
-    class BottomBorderVision:
-        async def inspect(self, jpeg_bytes: bytes, question: str):
-            return {
-                "ok": True,
-                "answer": '{"visible": true, "horizontal": "center", "distance": "near", "at_bottom": true, "note": "touching bottom edge"}',
-                "model": "stub-vlm",
-            }
+    # Small box touching bottom (h=0.06 < 0.14) must NOT trigger arrival early!
+    class SmallBottomFalsePositiveVision:
+        def __init__(self):
+            self.replies = [
+                '{"visible": true, "bbox_2d": [0.46, 0.88, 0.54, 0.94], "note": "tiny speck"}',
+                '{"visible": true, "bbox_2d": [0.36, 0.74, 0.64, 0.96], "note": "actually close"}',
+            ]
 
-    actions = ActionExecutor(robot, safety, vision=BottomBorderVision())  # type: ignore[arg-type]
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
+
+    actions = ActionExecutor(robot, safety, vision=SmallBottomFalsePositiveVision())  # type: ignore[arg-type]
     res = await actions.approach_target("orange ball", max_steps=5)
     assert res["arrived"] is True
-    assert res["steps_taken"] == 1
-    assert res["trace"][0]["moves"] == []
+    assert res["steps_taken"] == 2
+    assert res["trace"][0]["moves"][0].startswith("forward(")
+    assert res["trace"][1]["moves"] == []
 
+    # Near + forward step -> disappears under camera => arrived
     class UnderBeakVision:
         def __init__(self):
             self.replies = [
-                '{"visible": true, "horizontal": "center", "distance": "near", "at_bottom": false, "note": "close"}',
-                '{"visible": false, "horizontal": "none", "distance": "none", "at_bottom": false, "note": "below frame"}',
+                '{"visible": true, "bbox_2d": [0.40, 0.58, 0.60, 0.78], "note": "close"}',
+                '{"visible": false, "bbox_2d": null, "note": "below frame"}',
             ]
 
         async def inspect(self, jpeg_bytes: bytes, question: str):
@@ -247,19 +257,3 @@ async def test_approach_target_stops_at_bottom_border_or_under_beak():
     assert res2["arrived"] is True
     assert res2["steps_taken"] == 2
     assert res2["trace"][1]["moves"] == []
-
-    class FarBottomFalsePositiveVision:
-        def __init__(self):
-            self.replies = [
-                '{"visible": true, "horizontal": "center", "distance": "far", "at_bottom": true, "note": "floor below"}',
-                '{"visible": true, "horizontal": "center", "distance": "arrived", "at_bottom": true, "note": "actually close"}',
-            ]
-
-        async def inspect(self, jpeg_bytes: bytes, question: str):
-            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
-
-    actions3 = ActionExecutor(robot, safety, vision=FarBottomFalsePositiveVision())  # type: ignore[arg-type]
-    res3 = await actions3.approach_target("orange ball", max_steps=5)
-    assert res3["arrived"] is True
-    assert res3["steps_taken"] == 2
-    assert res3["trace"][0]["moves"] == ["forward(1.25s)"]
