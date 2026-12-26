@@ -317,60 +317,6 @@ function updateManualPad(robot, duckctl) {
   }
 }
 
-function renderDetectionOverlay(det) {
-  const canvas = el("camera-overlay");
-  const img = el("camera-img");
-  if (!canvas || !img) return;
-  const cw = canvas.clientWidth || 1;
-  const ch = canvas.clientHeight || 1;
-  if (canvas.width !== cw || canvas.height !== ch) {
-    canvas.width = cw;
-    canvas.height = ch;
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.clearRect(0, 0, cw, ch);
-
-  if (!det || !det.visible || !Array.isArray(det.bbox) || det.bbox.length !== 4) return;
-  const ageS = (Date.now() / 1000) - (det.updated_at || 0);
-  if (ageS > 8.0) return;
-
-  // Compute rendered image rectangle inside object-fit: contain container
-  const nw = img.naturalWidth || cw;
-  const nh = img.naturalHeight || ch;
-  const scale = Math.min(cw / nw, ch / nh);
-  const rw = nw * scale;
-  const rh = nh * scale;
-  const ox = (cw - rw) / 2;
-  const oy = (ch - rh) / 2;
-
-  const [nx1, ny1, nx2, ny2] = det.bbox;
-  const x = ox + nx1 * rw;
-  const y = oy + ny1 * rh;
-  const bw = Math.max(4, (nx2 - nx1) * rw);
-  const bh = Math.max(4, (ny2 - ny1) * rh);
-  const cx = ox + ((det.cx != null ? det.cx : (nx1 + nx2) / 2) * rw);
-  const cy = oy + ((ny1 + ny2) / 2) * rh;
-
-  const color = det.arrived ? "#22c55e" : "#f97316";
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(x, y, bw, bh);
-
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-  ctx.fill();
-
-  const label = `${det.target || "target"} | cx=${Number(det.cx).toFixed(2)} y2=${Number(det.y2).toFixed(2)} h=${Number(det.h).toFixed(2)}${det.arrived ? " ✓" : ""}`;
-  ctx.font = "11px ui-monospace, Menlo, Consolas, monospace";
-  const tw = ctx.measureText(label).width + 10;
-  const ly = Math.max(2, y - 18);
-  ctx.fillStyle = "rgba(10, 14, 22, 0.82)";
-  ctx.fillRect(x, ly, tw, 17);
-  ctx.fillStyle = color;
-  ctx.fillText(label, x + 5, ly + 12);
-}
-
 function renderStatus(data) {
   const dict = t();
   const r = data.robot || {};
@@ -381,7 +327,6 @@ function renderStatus(data) {
   setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
   setPill("pill-posture", dict.pill_posture(r.control_mode || r.policy || r.posture || "--", r.gaze || "--"), null);
   renderTof(r.tof);
-  renderDetectionOverlay(data.detection);
   updateToggleButtons(r, data.reflex, data.duckctl, data.mock);
   updateManualPad(r, data.duckctl);
 }
