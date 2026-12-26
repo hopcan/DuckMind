@@ -28,6 +28,7 @@ def _parse_approach_vlm(answer: str) -> dict[str, Any]:
                     "visible": bool(obj.get("visible", False)),
                     "horizontal": str(obj.get("horizontal", "none")).lower().strip(),
                     "distance": str(obj.get("distance", "none")).lower().strip(),
+                    "at_bottom": bool(obj.get("at_bottom", False)),
                     "note": str(obj.get("note", "")).strip(),
                 }
         except Exception:
@@ -46,7 +47,8 @@ def _parse_approach_vlm(answer: str) -> dict[str, Any]:
         horiz = "center"
     else:
         horiz = "none"
-    if "arrived" in low or "very close" in low:
+    at_bottom = any(k in low for k in ("bottom edge", "bottom border", "cut off at the bottom", "touching the bottom", "at the bottom edge"))
+    if "arrived" in low or "very close" in low or at_bottom:
         dist = "arrived"
     elif "near" in low or "close" in low:
         dist = "near"
@@ -54,7 +56,7 @@ def _parse_approach_vlm(answer: str) -> dict[str, Any]:
         dist = "far"
     else:
         dist = "none"
-    return {"visible": visible and horiz != "none", "horizontal": horiz, "distance": dist, "note": answer[:120]}
+    return {"visible": visible and horiz != "none", "horizontal": horiz, "distance": dist, "at_bottom": at_bottom, "note": answer[:120]}
 
 TIMED_ACTIONS = {"forward", "back", "turn_left", "turn_right"}
 LOOK_ACTIONS = {f"look_{d}": d for d in LOOK_DIRECTIONS}
@@ -268,13 +270,15 @@ class ActionExecutor:
         lost_count = 0
         last_side = "left"
         last_turn_dir: str | None = None
+        last_step_was_close_forward = False
 
         prompt = (
             f"Locate '{target}' in this robot camera image.\n"
             'Reply with ONLY ONE JSON object (no markdown): '
             '{"visible": true/false, "horizontal": "left"|"slight_left"|"center"|"slight_right"|"right"|"none", '
-            '"distance": "arrived"|"near"|"far"|"none", "note": "short reason"}.\n'
-            f"Use \"arrived\" when '{target}' is right in front of the robot (within ~35 cm, or large in the lower-center of the frame)."
+            '"distance": "arrived"|"near"|"far"|"none", "at_bottom": true/false, "note": "short reason"}.\n'
+            f"Set \"at_bottom\": true if '{target}' touches, overlaps, or is cut off by the bottom border of the image.\n"
+            f"Set \"distance\": \"arrived\" if '{target}' touches the bottom border, is large in the lower third of the image, or is within ~35 cm."
         )
 
         async with self.safety.lock:
@@ -302,25 +306,47 @@ class ActionExecutor:
                 visible = obs["visible"]
                 horiz = obs["horizontal"]
                 dist = obs["distance"]
+                at_bottom = bool(obs.get("at_bottom", False))
 
                 step_log: dict[str, Any] = {
                     "step": step,
                     "visible": visible,
                     "horizontal": horiz,
                     "distance": dist,
+                    "at_bottom": at_bottom,
                     "tof_cm": tof_cm,
                     "note": obs["note"],
                     "moves": [],
                 }
 
-                if visible and (dist == "arrived" or (tof_cm is not None and tof_cm <= 25.0)):
+                if visible and (dist == "arrived" or at_bottom or (tof_cm is not None and tof_cm <= 25.0)):
                     arrived = True
-                    stop_reason = "Reached target"
-                    log.info("approach_target('%s') step %d/%d: ARRIVED (dist=%s, tof=%s cm)", target, step, steps_cap, dist, tof_cm)
+                    stop_reason = "Reached target (bottom border)" if at_bottom else "Reached target"
+                    log.info(
+                        "approach_target('%s') step %d/%d: ARRIVED (dist=%s, at_bottom=%s, tof=%s cm)",
+                        target,
+                        step,
+                        steps_cap,
+                        dist,
+                        at_bottom,
+                        tof_cm,
+                    )
                     trace.append(step_log)
                     break
 
                 if not visible:
+                    if last_step_was_close_forward:
+                        arrived = True
+                        stop_reason = "Reached target (disappeared under camera after close approach)"
+                        log.info(
+                            "approach_target('%s') step %d/%d: ARRIVED (disappeared under beak after forward step)",
+                            target,
+                            step,
+                            steps_cap,
+                        )
+                        trace.append(step_log)
+                        break
+                    last_step_was_close_forward = False
                     lost_count += 1
                     if lost_count >= 3:
                         stop_reason = f"Lost sight of '{target}'"
@@ -380,10 +406,13 @@ class ActionExecutor:
                 )
 
                 braked_early = False
+                moved_forward = False
                 for lbl, vx, vyaw, dur in planned:
                     if self.safety.is_cancelled():
                         stop_reason = "Cancelled by Stop"
                         break
+                    if vx > 0:
+                        moved_forward = True
                     if vyaw > 0:
                         last_turn_dir = "left"
                     elif vyaw < 0:
@@ -400,6 +429,7 @@ class ActionExecutor:
                         braked_early = True
                         break
 
+                last_step_was_close_forward = moved_forward and (dist == "near" or at_bottom)
                 trace.append(step_log)
                 if braked_early or stop_reason == "Cancelled by Stop":
                     break

@@ -210,3 +210,40 @@ async def test_approach_target_reverses_turn_when_overshot():
     assert res["trace"][0]["moves"] == ["turn_right(1.2s)"]
     assert res["trace"][1]["moves"] == ["turn_left(1.2s)"]
     assert res["trace"][2]["moves"] == []
+
+
+async def test_approach_target_stops_at_bottom_border_or_under_beak():
+    cfg = DuckMindConfig()
+    robot = MockRobot()
+    await robot.connect()
+    safety = SafetyController(robot, cfg.motion)
+
+    class BottomBorderVision:
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {
+                "ok": True,
+                "answer": '{"visible": true, "horizontal": "center", "distance": "near", "at_bottom": true, "note": "touching bottom edge"}',
+                "model": "stub-vlm",
+            }
+
+    actions = ActionExecutor(robot, safety, vision=BottomBorderVision())  # type: ignore[arg-type]
+    res = await actions.approach_target("orange ball", max_steps=5)
+    assert res["arrived"] is True
+    assert res["steps_taken"] == 1
+    assert res["trace"][0]["moves"] == []
+
+    class UnderBeakVision:
+        def __init__(self):
+            self.replies = [
+                '{"visible": true, "horizontal": "center", "distance": "near", "at_bottom": false, "note": "close"}',
+                '{"visible": false, "horizontal": "none", "distance": "none", "at_bottom": false, "note": "below frame"}',
+            ]
+
+        async def inspect(self, jpeg_bytes: bytes, question: str):
+            return {"ok": True, "answer": self.replies.pop(0), "model": "stub-vlm"}
+
+    actions2 = ActionExecutor(robot, safety, vision=UnderBeakVision())  # type: ignore[arg-type]
+    res2 = await actions2.approach_target("orange ball", max_steps=5)
+    assert res2["arrived"] is True
+    assert res2["steps_taken"] == 2
+    assert res2["trace"][1]["moves"] == []
