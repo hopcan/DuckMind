@@ -190,6 +190,12 @@ class SshTunnelManager:
             raise RuntimeError(res["stderr"] or res["stdout"] or "robotctl quack failed")
         return {"ok": True, "output": res["stdout"]}
 
+    async def relax(self) -> dict[str, Any]:
+        res = await self.run_remote(["robotctl", "robot", "relax"])
+        if not res["ok"]:
+            raise RuntimeError(res["stderr"] or res["stdout"] or "robotctl robot relax failed")
+        return {"ok": True, "output": res["stdout"]}
+
     async def set_padd(self, enabled: bool) -> dict[str, Any]:
         verb = "start" if enabled else "stop"
         res = await self.run_remote(["sudo", "-n", "systemctl", verb, "padd.service"])

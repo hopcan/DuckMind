@@ -168,17 +168,21 @@ class PhysicalRobot(RobotBackend):
         }
 
     async def relax(self) -> dict[str, Any]:
-        """Stop motion and release motor torque cleanly."""
-        if not self.peer:
-            raise RuntimeError("Robot not connected")
-        await self.peer.rpc("robot.stop", {}, timeout_ms=2000)
-        res = await self.peer.rpc("robot.enable", {"on": False, "toggle": False}, timeout_ms=3000)
-        try:
-            policies = await self.peer.rpc("robot.policies", {}, timeout_ms=2000)
-            if isinstance(policies, dict):
-                self.peer.policies = policies
-        except Exception:
-            pass
+        """Stop motion and cut power to the joints via native `robotctl robot relax`."""
+        if self.peer and self.peer.connected:
+            try:
+                await self.peer.rpc("robot.stop", {}, timeout_ms=2000)
+            except Exception:
+                pass
+        res = await self.ssh.relax()
+        log.info("robotctl robot relax -> %s", res)
+        if self.peer and self.peer.connected:
+            try:
+                policies = await self.peer.rpc("robot.policies", {}, timeout_ms=2000)
+                if isinstance(policies, dict):
+                    self.peer.policies = policies
+            except Exception:
+                pass
         return {"accepted": True, "enabled": False, "result": res}
 
     async def stand(self) -> dict[str, Any]:

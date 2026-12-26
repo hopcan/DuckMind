@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections import deque
 from contextlib import asynccontextmanager
 import asyncio
 import logging
 from pathlib import Path
+import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Response
@@ -27,6 +29,34 @@ from ..robot.physical_robot import PhysicalRobot
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class MemoryLogHandler(logging.Handler):
+    """Ring-buffer logging handler exposed to the Dashboard's Live Logs panel."""
+
+    def __init__(self, maxlen: int = 200):
+        super().__init__()
+        self.entries: deque[dict[str, Any]] = deque(maxlen=maxlen)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.entries.append(
+                {
+                    "time": time.strftime("%H:%M:%S", time.localtime(record.created)),
+                    "level": record.levelname,
+                    "logger": record.name.replace("duckmind.", ""),
+                    "message": record.getMessage(),
+                }
+            )
+        except Exception:
+            pass
+
+    def recent(self, limit: int = 80) -> list[dict[str, Any]]:
+        items = list(self.entries)
+        return items[-max(1, min(limit, len(items))) :] if items else []
+
+    def clear(self) -> None:
+        self.entries.clear()
 
 
 class ChatRequest(BaseModel):
@@ -74,9 +104,15 @@ def create_app(
     reflex = ReflexEngine(robot, safety, config.reflex)
     agent = DuckAgent(config, actions)
     duckctl = DuckctlManager(default_name=config.robot.name, mock=isinstance(robot, MockRobot))
+    log_buffer = MemoryLogHandler(maxlen=250)
+    duckmind_logger = logging.getLogger("duckmind")
+    duckmind_logger.addHandler(log_buffer)
+    if duckmind_logger.level == logging.NOTSET:
+        duckmind_logger.setLevel(logging.INFO)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        log.info("DuckMind starting (mock=%s, duck_ip=%s)", isinstance(robot, MockRobot), duck_ip)
         await robot.connect()
         await models.start()
         reflex.start()
@@ -87,6 +123,7 @@ def create_app(
             await reflex.stop()
             await robot.close()
             models.stop()
+            duckmind_logger.removeHandler(log_buffer)
 
     app = FastAPI(title="DuckMind", version="0.1.0", lifespan=lifespan)
     app.state.duckmind = {
@@ -120,6 +157,15 @@ def create_app(
             },
             "mock": isinstance(robot, MockRobot),
         }
+
+    @app.get("/api/logs")
+    async def api_logs(limit: int = 80) -> dict[str, Any]:
+        return {"entries": log_buffer.recent(limit)}
+
+    @app.post("/api/logs/clear")
+    async def api_logs_clear() -> dict[str, Any]:
+        log_buffer.clear()
+        return {"ok": True}
 
     @app.post("/api/models/refresh")
     async def api_models_refresh() -> dict[str, Any]:
@@ -182,35 +228,53 @@ def create_app(
 
     @app.post("/api/stop")
     async def api_stop() -> dict[str, Any]:
-        return await safety.emergency_stop("Dashboard STOP button")
+        res = await safety.emergency_stop("Dashboard STOP button")
+        log.warning("STOP executed: %s", res)
+        return res
 
     @app.post("/api/mode")
     async def api_mode(req: ModeRequest) -> dict[str, Any]:
+        log.info("UI mode request: %s=%s", req.mode, req.enabled)
         try:
             if req.mode == "reflex":
                 return {"ok": True, "reflex": reflex.set_enabled(req.enabled)}
             if req.mode == "padd":
-                return await robot.set_padd(req.enabled)
+                res = await robot.set_padd(req.enabled)
+                log.info("padd result: %s", res)
+                return res
             if req.mode == "quack":
-                return await robot.quack()
+                res = await robot.quack()
+                log.info("quack result: %s", res)
+                return res
             if req.mode == "chirp":
-                return await robot.chirp()
-            return await actions.set_mode(req.mode, req.enabled)
+                res = await robot.chirp()
+                log.info("chirp result: %s", res)
+                return res
+            res = await actions.set_mode(req.mode, req.enabled)
+            log.info("mode %s result: %s", req.mode, res)
+            return res
         except ValueError as exc:
+            log.error("mode %s invalid: %s", req.mode, exc)
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception as exc:
+            log.error("mode %s failed: %s", req.mode, exc)
             raise HTTPException(status_code=502, detail=str(exc))
 
     @app.post("/api/action")
     async def api_quick_action(req: QuickActionRequest) -> dict[str, Any]:
         safety.record_heartbeat()
+        log.info("UI quick action: %s (duration=%s)", req.action, req.duration_seconds)
         try:
-            return await actions.execute_sequence(
+            res = await actions.execute_sequence(
                 [{"action": req.action, "duration_seconds": req.duration_seconds}]
             )
+            log.info("action %s result: %s", req.action, res)
+            return res
         except ValueError as exc:
+            log.error("action %s invalid: %s", req.action, exc)
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception as exc:
+            log.error("action %s failed: %s", req.action, exc)
             raise HTTPException(status_code=502, detail=str(exc))
 
     @app.post("/api/mock/hand")

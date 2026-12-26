@@ -10,6 +10,8 @@ const I18N = {
     sending_cmd: (label) => `⏳ Sending: ${label}…`,
     cmd_ok: (label) => `✅ ${label} sent`,
     cmd_err: (label, err) => `❌ ${label} failed: ${err}`,
+    logs_title: "Live Logs",
+    clear_logs: "Clear",
     tof_title: "8×8 ToF Depth",
     tof_offline: "ToF offline",
     tof_no_target: "No target",
@@ -22,6 +24,7 @@ const I18N = {
     btn_padd: "🎮 Gamepad (padd)",
     btn_wake: "⚡ Wake (Enable)",
     btn_stand: "🧍 Stand (Walk)",
+    btn_sit: "🪑 Sit",
     btn_relax: "💤 Relax Motors",
     btn_quack: "🦆 Quack",
     btn_shake: "↔️ Shake Head",
@@ -29,6 +32,7 @@ const I18N = {
     btn_duckctl: "🕹️ duckctl Console",
     btn_mock_hand: "🧪 Mock Hand Near",
     duckctl_opened: (url) => `Native duckctl console started at ${url} (DuckMind WebRTC paused to prevent disconnect).`,
+    duckctl_external: (cmd) => `DuckMind WebRTC paused. Run \`${cmd}\` on your PC now, then click this button again to reconnect DuckMind.`,
     duckctl_closed: "Closed duckctl console and reconnected DuckMind.",
     on: "ON",
     off: "OFF",
@@ -65,6 +69,8 @@ const I18N = {
     sending_cmd: (label) => `⏳ 正在发送：${label}…`,
     cmd_ok: (label) => `✅ ${label} 已完成`,
     cmd_err: (label, err) => `❌ ${label} 失败：${err}`,
+    logs_title: "实时日志",
+    clear_logs: "清空",
     tof_title: "8×8 ToF 深度图",
     tof_offline: "ToF 未连接",
     tof_no_target: "无目标",
@@ -77,6 +83,7 @@ const I18N = {
     btn_padd: "🎮 手柄 (padd)",
     btn_wake: "⚡ 唤醒使能",
     btn_stand: "🧍 站立 (Walk)",
+    btn_sit: "🪑 坐下",
     btn_relax: "💤 放松电机",
     btn_quack: "🦆 呱呱叫",
     btn_shake: "↔️ 摇头",
@@ -84,6 +91,7 @@ const I18N = {
     btn_duckctl: "🕹️ 原生控制台",
     btn_mock_hand: "🧪 模拟手靠近",
     duckctl_opened: (url) => `已启动 duckctl 原生控制台：${url}（已自动暂停 DuckMind 连接以防断连）。`,
+    duckctl_external: (cmd) => `已暂停 DuckMind 连接释放鸭子！现在可在你电脑终端运行：${cmd}（用完再点此按钮自动重连 DuckMind）。`,
     duckctl_closed: "已关闭 duckctl 原生控制台，并自动重连 DuckMind。",
     on: "开",
     off: "关",
@@ -243,6 +251,33 @@ function renderStatus(data) {
   setPill("pill-posture", dict.pill_posture(r.policy || r.posture || "--", r.gaze || "--"), null);
   renderTof(r.tof);
   updateToggleButtons(r, data.reflex, data.duckctl, data.mock);
+}
+
+async function pollLogs() {
+  try {
+    const res = await fetch("/api/logs?limit=80");
+    if (!res.ok) return;
+    const data = await res.json();
+    const box = el("log-box");
+    const entries = data.entries || [];
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 28;
+    box.innerHTML = "";
+    for (const item of entries) {
+      const line = document.createElement("div");
+      line.className = `log-line ${item.level || "INFO"}`;
+      const ts = document.createElement("span");
+      ts.className = "log-ts";
+      ts.textContent = item.time || "";
+      const src = document.createElement("span");
+      src.className = "log-src";
+      src.textContent = `[${item.logger || "app"}]`;
+      const msg = document.createElement("span");
+      msg.textContent = item.message || "";
+      line.append(ts, src, msg);
+      box.appendChild(line);
+    }
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch (_) {}
 }
 
 async function pollStatus() {
@@ -473,6 +508,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
   el("btn-wake").addEventListener("click", () => quickAction("wake", "btn-wake", t().btn_wake));
   el("btn-stand").addEventListener("click", () => quickAction("stand", "btn-stand", t().btn_stand));
+  el("btn-sit").addEventListener("click", () => quickAction("sit", "btn-sit", t().btn_sit));
   el("btn-relax").addEventListener("click", () => quickAction("relax", "btn-relax", t().btn_relax));
   el("btn-quack").addEventListener("click", () => toggleMode("quack", true, "btn-quack", t().btn_quack));
   el("btn-shake").addEventListener("click", () => quickAction("shake_head", "btn-shake", t().btn_shake));
@@ -489,8 +525,12 @@ window.addEventListener("DOMContentLoaded", () => {
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || res.statusText);
       if (opening) {
-        appendMessage("assistant", t().duckctl_opened(data.url || "(started)"));
-        if (data.url) window.open(data.url, "_blank", "noopener");
+        if (data.external) {
+          appendMessage("assistant", t().duckctl_external(data.command || "duckctl --name duck-86c4 open"));
+        } else {
+          appendMessage("assistant", t().duckctl_opened(data.url || "(started)"));
+          if (data.url) window.open(data.url, "_blank", "noopener");
+        }
       } else {
         appendMessage("assistant", t().duckctl_closed);
       }
@@ -506,9 +546,16 @@ window.addEventListener("DOMContentLoaded", () => {
     pollStatus();
   });
 
+  el("btn-clear-logs").addEventListener("click", async () => {
+    await fetch("/api/logs/clear", { method: "POST" });
+    el("log-box").innerHTML = "";
+  });
+
   sendHeartbeat();
   pollStatus();
+  pollLogs();
   startCameraStream();
   setInterval(sendHeartbeat, 1000);
   setInterval(pollStatus, 800);
+  setInterval(pollLogs, 1200);
 });

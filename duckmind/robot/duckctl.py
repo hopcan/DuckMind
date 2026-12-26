@@ -32,6 +32,8 @@ class DuckctlManager:
     def is_running(self) -> bool:
         if self.mock:
             return self.url is not None
+        if self.running_name and self._proc is None:
+            return True
         return self._proc is not None and self._proc.poll() is None
 
     async def open(self, name: str | None = None) -> dict[str, Any]:
@@ -50,8 +52,17 @@ class DuckctlManager:
 
         exe = shutil.which("duckctl")
         if not exe:
-            self.last_error = "duckctl executable not found in PATH on this host."
-            raise RuntimeError(self.last_error)
+            # Allow seamless handoff to a PC-side `duckctl --name <target> open` while DuckMind pauses WebRTC
+            self.running_name = target
+            self.url = None
+            self.last_error = None
+            return {
+                "ok": True,
+                "external": True,
+                "command": f"duckctl --name {target} open",
+                **self.status(),
+                "running": True,
+            }
 
         cmd = [exe, "--name", target, "open"]
         log.info("Starting native console: %s", " ".join(cmd))

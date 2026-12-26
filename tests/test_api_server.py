@@ -78,3 +78,16 @@ def test_duckctl_open_pauses_robot_and_close_reconnects():
         st_closed = client.get("/api/status").json()
         assert st_closed["robot"]["connected"] is True
 
+
+def test_live_logs_endpoint_and_clear():
+    with _make_client() as client:
+        client.post("/api/action", json={"action": "chirp"})
+        r_logs = client.get("/api/logs?limit=20")
+        assert r_logs.status_code == 200
+        entries = r_logs.json()["entries"]
+        assert any("chirp" in e["message"] for e in entries)
+
+        assert client.post("/api/logs/clear").status_code == 200
+        assert client.get("/api/logs").json()["entries"] == []
+
+
