@@ -37,6 +37,10 @@ const I18N = {
     tof_nearest: (cm) => `Nearest: ${cm} cm`,
     native_title: "0.25.0 Native & Reflex",
     reflex_count: (n) => `Reflex: ${n}`,
+    btn_reconnect: "🔄 Reconnect",
+    reconnecting: "🔄 Reconnecting…",
+    reconnect_ok: (ip) => `✅ Reconnected to ${ip}`,
+    reconnect_err: (err) => `❌ Reconnect failed: ${err}`,
     btn_theremin: "🎵 Theremin",
     btn_flashlight: "🔦 Flashlight",
     btn_reflex: "✋ Hand Chirp",
@@ -116,6 +120,10 @@ const I18N = {
     tof_nearest: (cm) => `最近: ${cm} cm`,
     native_title: "0.25.0 原生与反射",
     reflex_count: (n) => `反射触发: ${n}`,
+    btn_reconnect: "🔄 重连",
+    reconnecting: "🔄 重连中…",
+    reconnect_ok: (ip) => `✅ 已重连至 ${ip}`,
+    reconnect_err: (err) => `❌ 重连失败：${err}`,
     btn_theremin: "🎵 手距唱歌",
     btn_flashlight: "🔦 补光灯",
     btn_reflex: "✋ 手近秒叫",
@@ -321,7 +329,27 @@ function renderStatus(data) {
   const dict = t();
   const r = data.robot || {};
   const m = data.models || {};
+  const rc = data.reconnect || {};
+  const duckctlOn = !!(data.duckctl && data.duckctl.running);
   setPill("pill-robot", dict.pill_robot(!!r.connected, r.name), !!r.connected);
+  const ipInput = el("duck-ip-input");
+  if (ipInput && document.activeElement !== ipInput && r.duck_ip) {
+    ipInput.value = r.duck_ip;
+  }
+  const rcBtn = el("btn-reconnect");
+  if (rcBtn) {
+    const busy = !!rc.reconnecting || rcBtn.classList.contains("loading");
+    rcBtn.textContent = busy ? dict.reconnecting : dict.btn_reconnect;
+    rcBtn.disabled = duckctlOn || rcBtn.classList.contains("loading");
+    rcBtn.classList.toggle("disconnected", !r.connected && !duckctlOn);
+    if (!r.connected && rc.next_retry_s != null && !duckctlOn) {
+      rcBtn.title = `Auto-retry in ${rc.next_retry_s}s`;
+    } else if (r.error) {
+      rcBtn.title = r.error;
+    } else {
+      rcBtn.title = dict.btn_reconnect;
+    }
+  }
   setPill("pill-llm", `LLM: ${m.llm?.model || "?"} ${m.llm?.ready ? "✓" : "✗"}`, !!m.llm?.ready);
   setPill("pill-vlm", `VLM: ${m.vlm?.model || "off"} ${m.vlm?.ready ? "✓" : "✗"}`, m.vlm?.enabled ? !!m.vlm?.ready : null);
   setPill("pill-battery", dict.pill_battery(r.battery_percent != null ? r.battery_percent.toFixed(0) + "%" : "--"), null);
@@ -579,6 +607,36 @@ window.addEventListener("DOMContentLoaded", () => {
     await fetch("/api/chat/reset", { method: "POST" });
     el("chat-log").innerHTML = "";
     appendMessage("assistant", t().new_chat_msg);
+  });
+
+  el("btn-reconnect").addEventListener("click", async () => {
+    const btn = el("btn-reconnect");
+    const ipVal = (el("duck-ip-input").value || "").trim();
+    btn.classList.add("loading");
+    btn.disabled = true;
+    btn.textContent = t().reconnecting;
+    showToast(t().reconnecting, "info", 1800);
+    try {
+      const body = ipVal && ipVal !== "mock://local" ? { duck_ip: ipVal } : {};
+      const res = await fetch("/api/robot/reconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || res.statusText);
+      if (data.connected) {
+        showToast(t().reconnect_ok(data.duck_ip || ipVal), "ok", 2500);
+      } else {
+        showToast(t().reconnect_err(data.error || "still disconnected"), "err", 4500);
+      }
+    } catch (err) {
+      showToast(t().reconnect_err(err.message), "err", 4500);
+    } finally {
+      btn.classList.remove("loading");
+      btn.disabled = false;
+      pollStatus();
+    }
   });
 
   el("btn-theremin").addEventListener("click", () => toggleMode("theremin", !state.modes.theremin, "btn-theremin", t().btn_theremin));

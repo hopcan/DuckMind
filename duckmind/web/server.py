@@ -86,6 +86,10 @@ class JoystickAxesRequest(BaseModel):
     y: float = Field(ge=-1.0, le=1.0)
 
 
+class ReconnectRequest(BaseModel):
+    duck_ip: str | None = None
+
+
 def create_app(
     *,
     config: DuckMindConfig,
@@ -110,7 +114,14 @@ def create_app(
     agent = DuckAgent(config, actions)
     duckctl = DuckctlManager(default_name=config.robot.name, mock=isinstance(robot, MockRobot))
     joystick_state: dict[str, Any] = {"active": False, "last_at": 0.0}
+    reconnect_state: dict[str, Any] = {
+        "reconnecting": False,
+        "attempts": 0,
+        "next_retry_s": None,
+        "last_error": None,
+    }
     deadman_task: asyncio.Task[None] | None = None
+    reconnect_task: asyncio.Task[None] | None = None
     log_buffer = MemoryLogHandler(maxlen=250)
     duckmind_logger = logging.getLogger("duckmind")
     duckmind_logger.addHandler(log_buffer)
@@ -128,23 +139,74 @@ def create_app(
                 except Exception:
                     pass
 
+    async def _auto_reconnect_loop() -> None:
+        if isinstance(robot, MockRobot):
+            return
+        last_attempt_at = 0.0
+        while True:
+            await asyncio.sleep(1.0)
+            if duckctl.status().get("running"):
+                reconnect_state["reconnecting"] = False
+                reconnect_state["next_retry_s"] = None
+                continue
+            st = robot.status()
+            if st.get("connected"):
+                if reconnect_state["attempts"] > 0:
+                    log.info("Robot reconnected to %s", st.get("duck_ip"))
+                reconnect_state["attempts"] = 0
+                reconnect_state["reconnecting"] = False
+                reconnect_state["next_retry_s"] = None
+                reconnect_state["last_error"] = None
+                continue
+            if reconnect_state["reconnecting"]:
+                continue
+            interval = 5.0 if reconnect_state["attempts"] < 3 else 15.0
+            elapsed = time.monotonic() - last_attempt_at
+            remaining = max(0.0, interval - elapsed)
+            reconnect_state["next_retry_s"] = round(remaining, 1)
+            if remaining > 0.0:
+                continue
+
+            reconnect_state["attempts"] += 1
+            reconnect_state["reconnecting"] = True
+            reconnect_state["next_retry_s"] = None
+            last_attempt_at = time.monotonic()
+            log.info(
+                "Auto-reconnect attempt #%d to %s",
+                reconnect_state["attempts"],
+                st.get("duck_ip"),
+            )
+            try:
+                res = await robot.reconnect()
+                reconnect_state["last_error"] = res.get("error")
+                if res.get("connected"):
+                    reconnect_state["attempts"] = 0
+                    log.info("Auto-reconnect succeeded (%s)", res.get("duck_ip"))
+            except Exception as exc:
+                reconnect_state["last_error"] = str(exc)
+                log.warning("Auto-reconnect error: %s", exc)
+            finally:
+                reconnect_state["reconnecting"] = False
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
-        nonlocal deadman_task
+        nonlocal deadman_task, reconnect_task
         log.info("DuckMind starting (mock=%s, duck_ip=%s)", isinstance(robot, MockRobot), duck_ip)
         await robot.connect()
         await models.start()
         reflex.start()
         deadman_task = asyncio.create_task(_joystick_deadman_loop())
+        reconnect_task = asyncio.create_task(_auto_reconnect_loop())
         try:
             yield
         finally:
-            if deadman_task is not None:
-                deadman_task.cancel()
-                try:
-                    await deadman_task
-                except asyncio.CancelledError:
-                    pass
+            for task in (deadman_task, reconnect_task):
+                if task is not None:
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
             duckctl.close()
             await reflex.stop()
             await robot.close()
@@ -174,6 +236,7 @@ def create_app(
             "models": models.status(),
             "reflex": reflex.status(),
             "detection": actions.last_detection,
+            "reconnect": dict(reconnect_state),
             "duckctl": duckctl.status(),
             "safety": {
                 "is_moving": safety.is_moving,
@@ -381,6 +444,31 @@ def create_app(
             raise HTTPException(status_code=404, detail="Available in Mock mode only")
         robot.set_hand_near(req.near)
         return {"ok": True, "hand_near": req.near}
+
+    @app.post("/api/robot/reconnect")
+    async def api_robot_reconnect(req: ReconnectRequest | None = None) -> dict[str, Any]:
+        if duckctl.status().get("running"):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot reconnect while duckctl console is active; close duckctl first.",
+            )
+        target_ip = (req.duck_ip or "").strip() if req else ""
+        if target_ip and any(ch.isspace() for ch in target_ip):
+            raise HTTPException(status_code=400, detail="Invalid duck IP address.")
+        reconnect_state["attempts"] = 0
+        reconnect_state["next_retry_s"] = None
+        reconnect_state["reconnecting"] = True
+        log.info("Manual reconnect requested (duck_ip=%s)", target_ip or robot.status().get("duck_ip"))
+        try:
+            res = await robot.reconnect(duck_ip=target_ip or None)
+            reconnect_state["last_error"] = res.get("error")
+            if res.get("connected"):
+                log.info("Manual reconnect succeeded (%s)", res.get("duck_ip"))
+            else:
+                log.warning("Manual reconnect failed: %s", res.get("error"))
+            return res
+        finally:
+            reconnect_state["reconnecting"] = False
 
     @app.post("/api/duckctl/open")
     async def api_duckctl_open(req: DuckctlOpenRequest | None = None) -> dict[str, Any]:

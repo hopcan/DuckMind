@@ -28,6 +28,19 @@ class RobotBackend(ABC):
     async def close(self) -> None:
         """Cleanly stop transport connections."""
 
+    async def reconnect(self, duck_ip: str | None = None) -> dict[str, Any]:
+        """Close and re-establish robot transport connections (optionally switching duck IP)."""
+        await self.close()
+        await self.connect()
+        st = self.status()
+        connected = bool(st.get("connected"))
+        return {
+            "ok": connected,
+            "connected": connected,
+            "duck_ip": st.get("duck_ip"),
+            "error": st.get("error"),
+        }
+
     @abstractmethod
     def status(self) -> dict[str, Any]:
         """Return latest robot telemetry, connection state, ToF, and active modes."""

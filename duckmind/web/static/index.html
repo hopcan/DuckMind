@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DuckMind — Jetson Thor × MicroDuck 0.25.0</title>
   <link rel="icon" type="image/png" href="/static/microduck.png" />
-  <link rel="stylesheet" href="/static/app.css?v=10" />
+  <link rel="stylesheet" href="/static/app.css?v=11" />
 </head>
 <body>
   <header class="topbar">
@@ -17,7 +17,11 @@
       </div>
     </div>
     <div class="pills" id="status-pills">
-      <span class="pill" id="pill-robot">Robot: connecting…</span>
+      <div class="robot-pill-group">
+        <span class="pill" id="pill-robot">Robot: connecting…</span>
+        <input id="duck-ip-input" class="duck-ip-input" type="text" placeholder="192.168.9.5" aria-label="Duck IP" />
+        <button id="btn-reconnect" class="btn-reconnect" type="button" title="Reconnect to duck">🔄 Reconnect</button>
+      </div>
       <span class="pill" id="pill-llm">LLM: checking…</span>
       <span class="pill" id="pill-vlm">VLM: checking…</span>
       <span class="pill" id="pill-battery">Battery: --</span>
@@ -164,6 +168,6 @@
   </main>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js?v=10"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>

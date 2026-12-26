@@ -32,6 +32,7 @@ class PhysicalRobot(RobotBackend):
         self.padd_enabled: bool | None = None
         self.gaze: str = "center"
         self._connect_error: str | None = None
+        self._reconnect_lock = asyncio.Lock()
 
     async def connect(self) -> None:
         try:
@@ -55,9 +56,27 @@ class PhysicalRobot(RobotBackend):
             self.peer = None
         self.ssh.stop_tunnel()
 
+    async def reconnect(self, duck_ip: str | None = None) -> dict[str, Any]:
+        async with self._reconnect_lock:
+            target_ip = (duck_ip or "").strip()
+            if target_ip:
+                self.duck_ip = target_ip
+                self.ssh.duck_ip = target_ip
+            await self.close()
+            await self.connect()
+            st = self.status()
+            connected = bool(st.get("connected"))
+            return {
+                "ok": connected,
+                "connected": connected,
+                "duck_ip": self.duck_ip,
+                "error": self._connect_error or st.get("error"),
+            }
+
     def status(self) -> dict[str, Any]:
         peer = self.peer
-        connected = bool(peer and peer.connected)
+        ssh_alive = bool(self.ssh._proc is not None and self.ssh._proc.poll() is None)
+        connected = bool(peer and peer.connected and ssh_alive)
         state = (peer.state if peer else {}) or {}
         safety = state.get("safety") or {}
         telemetry_age = round(time.monotonic() - peer.state_at, 2) if (peer and peer.state_at) else None

@@ -44,6 +44,11 @@ class MockRobot(RobotBackend):
     async def close(self) -> None:
         self.connected = False
 
+    async def reconnect(self, duck_ip: str | None = None) -> dict[str, Any]:
+        await self.close()
+        await self.connect()
+        return {"ok": True, "connected": True, "duck_ip": "mock://local", "error": None}
+
     def set_hand_near(self, near: bool) -> None:
         self.hand_near = near
 

@@ -140,5 +140,24 @@ def test_joystick_endpoints_respect_control_mode():
         assert client.post("/api/joystick/head", json={"x": 0.0, "y": 0.5}).status_code == 409
 
 
+def test_robot_reconnect_endpoint_and_duckctl_guard():
+    with _make_client() as client:
+        st = client.get("/api/status").json()
+        assert "reconnect" in st
+        assert st["reconnect"]["reconnecting"] is False
+
+        r = client.post("/api/robot/reconnect", json={})
+        assert r.status_code == 200
+        assert r.json()["connected"] is True
+
+        # Blocked while duckctl owns the duck
+        assert client.post("/api/duckctl/open", json={}).status_code == 200
+        assert client.post("/api/robot/reconnect", json={}).status_code == 409
+
+        # Works again after closing duckctl
+        assert client.post("/api/duckctl/close", json={}).status_code == 200
+        assert client.post("/api/robot/reconnect", json={}).status_code == 200
+
+
 
 
