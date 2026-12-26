@@ -10,9 +10,13 @@ def test_default_config_loads():
     cfg = load_config()
     assert cfg.llm.model == "nemotron-e4b"
     assert cfg.vlm.model == "qwen2.5vl:7b"
-    assert cfg.motion.forward_speed_mps == 0.25
-    assert cfg.motion.reverse_speed_mps == 0.25
-    assert cfg.motion.turn_speed_radps == 0.6
+    assert cfg.motion.forward_speed_mps == 0.4
+    assert cfg.motion.reverse_speed_mps == 0.3
+    assert cfg.motion.turn_speed_radps == 1.0
+    assert cfg.motion.head_pitch_max_rad == 2.5
+    assert cfg.motion.head_yaw_max_rad == 2.5
+    assert cfg.motion.head_expo == 0.6
+    assert cfg.motion.joystick_deadzone == 0.1
 
 
 def test_motion_default_cannot_exceed_max():

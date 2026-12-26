@@ -57,6 +57,16 @@ class RobotBackend(ABC):
         """Stream a continuous head-look target without blocking settle sleep."""
 
     @abstractmethod
+    async def set_head(
+        self,
+        neck_pitch: float,
+        head_pitch: float,
+        head_yaw: float,
+        head_roll: float = 0.0,
+    ) -> dict[str, Any]:
+        """Stream direct head joint targets (radians) via robot.head, matching official padd."""
+
+    @abstractmethod
     async def sit(self) -> dict[str, Any]:
         """Transition duck to seated posture."""
 

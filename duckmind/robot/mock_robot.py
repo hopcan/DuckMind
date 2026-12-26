@@ -172,6 +172,30 @@ class MockRobot(RobotBackend):
             self.gaze = "up" if z > 0 else "down"
         return {"accepted": True, "target": {"x": x, "y": y, "z": z, "neck_pitch": neck_pitch}, "gaze": self.gaze}
 
+    async def set_head(
+        self,
+        neck_pitch: float,
+        head_pitch: float,
+        head_yaw: float,
+        head_roll: float = 0.0,
+    ) -> dict[str, Any]:
+        if abs(head_yaw) < 0.15 and abs(head_pitch) < 0.15:
+            self.gaze = "center"
+        elif abs(head_yaw) >= abs(head_pitch):
+            self.gaze = "left" if head_yaw > 0 else "right"
+        else:
+            self.gaze = "up" if head_pitch < 0 else "down"
+        return {
+            "accepted": True,
+            "head": {
+                "neck_pitch": neck_pitch,
+                "head_pitch": head_pitch,
+                "head_yaw": head_yaw,
+                "head_roll": head_roll,
+            },
+            "gaze": self.gaze,
+        }
+
     async def sit(self) -> dict[str, Any]:
         await asyncio.sleep(0.05)
         self.posture = "sitting"

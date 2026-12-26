@@ -63,9 +63,13 @@ class VlmConfig(BaseModel):
 
 
 class MotionConfig(BaseModel):
-    forward_speed_mps: float = Field(default=0.25, gt=0, le=0.6)
-    reverse_speed_mps: float = Field(default=0.25, gt=0, le=0.6)
-    turn_speed_radps: float = Field(default=0.6, gt=0, le=1.5)
+    forward_speed_mps: float = Field(default=0.4, gt=0, le=0.6)
+    reverse_speed_mps: float = Field(default=0.3, gt=0, le=0.6)
+    turn_speed_radps: float = Field(default=1.0, gt=0, le=1.5)
+    head_pitch_max_rad: float = Field(default=2.5, gt=0, le=3.15)
+    head_yaw_max_rad: float = Field(default=2.5, gt=0, le=3.15)
+    head_expo: float = Field(default=0.6, ge=0.0, le=1.0)
+    joystick_deadzone: float = Field(default=0.1, ge=0.0, lt=0.5)
     default_motion_seconds: float = Field(default=1.5, gt=0)
     max_motion_seconds: float = Field(default=5.0, gt=0, le=15.0)
     tof_brake_m: float = Field(default=0.20, ge=0.05, le=1.0)

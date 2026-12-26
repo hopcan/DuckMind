@@ -56,9 +56,13 @@
     "auto_start": false
   },
   "motion": {
-    "forward_speed_mps": 0.25,
-    "reverse_speed_mps": 0.25,
-    "turn_speed_radps": 0.6,
+    "forward_speed_mps": 0.4,
+    "reverse_speed_mps": 0.3,
+    "turn_speed_radps": 1.0,
+    "head_pitch_max_rad": 2.5,
+    "head_yaw_max_rad": 2.5,
+    "head_expo": 0.6,
+    "joystick_deadzone": 0.1,
     "default_motion_seconds": 1.5,
     "max_motion_seconds": 5.0,
     "tof_brake_m": 0.20,

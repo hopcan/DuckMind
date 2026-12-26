@@ -110,15 +110,22 @@ def test_control_mode_transitions():
 
 def test_joystick_endpoints_respect_control_mode():
     with _make_client() as client:
-        # In walk mode: both move and head succeed
+        # In walk mode: official gamepad speeds (vx_max=0.4, vyaw_max=1.0) and robot.head (2.5 rad, expo=0.6)
         r_move = client.post("/api/joystick/move", json={"x": -0.5, "y": 1.0})
         assert r_move.status_code == 200
-        assert r_move.json()["vx"] > 0
-        assert r_move.json()["vyaw"] > 0
+        assert r_move.json()["vx"] == 0.4
+        assert r_move.json()["vyaw"] == 0.5
 
-        r_head = client.post("/api/joystick/head", json={"x": 0.8, "y": 0.2})
+        r_head = client.post("/api/joystick/head", json={"x": 1.0, "y": 0.0})
         assert r_head.status_code == 200
         assert r_head.json()["gaze"] == "right"
+        assert r_head.json()["head_yaw"] == -2.5
+        assert r_head.json()["head_pitch"] == 0.0
+
+        r_up = client.post("/api/joystick/head", json={"x": 0.0, "y": 1.0})
+        assert r_up.status_code == 200
+        assert r_up.json()["gaze"] == "up"
+        assert r_up.json()["head_pitch"] == -2.5
 
         assert client.post("/api/joystick/stop").status_code == 200
 

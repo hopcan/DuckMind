@@ -145,6 +145,30 @@ class PhysicalRobot(RobotBackend):
             self.gaze = "up" if z > 0 else "down"
         return {"accepted": True, "target": target, "gaze": self.gaze, "result": res}
 
+    async def set_head(
+        self,
+        neck_pitch: float,
+        head_pitch: float,
+        head_yaw: float,
+        head_roll: float = 0.0,
+    ) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        params = {
+            "neck_pitch": float(neck_pitch),
+            "head_pitch": float(head_pitch),
+            "head_yaw": float(head_yaw),
+            "head_roll": float(head_roll),
+        }
+        res = await self.peer.rpc("robot.head", params, timeout_ms=1000)
+        if abs(head_yaw) < 0.15 and abs(head_pitch) < 0.15:
+            self.gaze = "center"
+        elif abs(head_yaw) >= abs(head_pitch):
+            self.gaze = "left" if head_yaw > 0 else "right"
+        else:
+            self.gaze = "up" if head_pitch < 0 else "down"
+        return {"accepted": True, "head": params, "gaze": self.gaze, "result": res}
+
     async def sit(self) -> dict[str, Any]:
         if not self.peer:
             raise RuntimeError("Robot not connected")

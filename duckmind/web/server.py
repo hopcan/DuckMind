@@ -267,9 +267,10 @@ def create_app(
         if mode != "walk":
             raise HTTPException(status_code=409, detail=f"Locomotion joystick requires walk mode (current: {mode})")
 
-        # Apply small deadzone to prevent drift
-        x = 0.0 if abs(req.x) < 0.06 else req.x
-        y = 0.0 if abs(req.y) < 0.06 else req.y
+        # Apply official gamepad deadzone to prevent drift
+        dz = config.motion.joystick_deadzone
+        x = 0.0 if abs(req.x) < dz else req.x
+        y = 0.0 if abs(req.y) < dz else req.y
         if x == 0.0 and y == 0.0:
             joystick_state["active"] = False
             safety.is_moving = False
@@ -303,13 +304,20 @@ def create_app(
         if mode not in ("walk", "sit"):
             raise HTTPException(status_code=409, detail=f"Head joystick requires walk or sit mode (current: {mode})")
 
-        ty = round(-0.6 * req.x, 3)
-        tz = round(0.55 * req.y, 3)
+        # Official padd [pad_head] expo curve + HeadDriveAxes inverted signs
+        dz = config.motion.joystick_deadzone
+        sx = 0.0 if abs(req.x) < dz else req.x
+        sy = 0.0 if abs(req.y) < dz else req.y
+        e = config.motion.head_expo
+        shaped_x = (1.0 - e) * sx + e * (sx ** 3)
+        shaped_y = (1.0 - e) * sy + e * (sy ** 3)
+        head_yaw = round(-shaped_x * config.motion.head_yaw_max_rad, 3)
+        head_pitch = round(-shaped_y * config.motion.head_pitch_max_rad, 3)
         try:
-            res = await robot.look_target(1.0, ty, tz, 0.0)
+            res = await robot.set_head(0.0, head_pitch, head_yaw, 0.0)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=str(exc))
-        return {"ok": True, "gaze": res.get("gaze"), "y": ty, "z": tz}
+        return {"ok": True, "gaze": res.get("gaze"), "head_pitch": head_pitch, "head_yaw": head_yaw}
 
     @app.post("/api/joystick/stop")
     async def api_joystick_stop() -> dict[str, Any]:
