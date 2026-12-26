@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>DuckMind — Jetson Thor × MicroDuck 0.25.0</title>
   <link rel="icon" type="image/png" href="/static/microduck.png" />
-  <link rel="stylesheet" href="/static/app.css?v=7" />
+  <link rel="stylesheet" href="/static/app.css?v=8" />
 </head>
 <body>
   <header class="topbar">
@@ -91,42 +91,35 @@
         <div class="pad-grid">
           <div class="pad-group">
             <div class="pad-head">
-              <span data-i18n="pad_move">Locomotion</span>
-              <select id="move-duration" class="dur-select" title="Duration">
-                <option value="1">1s</option>
-                <option value="2" selected>2s</option>
-                <option value="3">3s</option>
-              </select>
+              <span data-i18n="pad_move">Drive Stick</span>
+              <span class="badge mono" id="move-stick-val">0.00, 0.00</span>
             </div>
-            <div class="dpad" id="dpad-move">
-              <span></span>
-              <button class="dpad-btn" id="pad-forward" data-move="forward">⬆️</button>
-              <span></span>
-              <button class="dpad-btn" id="pad-left" data-move="turn_left">↪️</button>
-              <button class="dpad-btn stop-mini" id="pad-stop">⏹</button>
-              <button class="dpad-btn" id="pad-right" data-move="turn_right">↩️</button>
-              <span></span>
-              <button class="dpad-btn" id="pad-back" data-move="back">⬇️</button>
-              <span></span>
+            <div class="joystick" id="joy-move" role="slider" aria-label="Drive Joystick">
+              <div class="joy-crosshair"></div>
+              <span class="joy-dir n" data-i18n="dir_fwd">FWD</span>
+              <span class="joy-dir s" data-i18n="dir_back">BACK</span>
+              <span class="joy-dir w" data-i18n="dir_left">LEFT</span>
+              <span class="joy-dir e" data-i18n="dir_right">RIGHT</span>
+              <div class="joy-knob" id="joy-move-knob"></div>
             </div>
             <p class="pad-hint" id="hint-move"></p>
           </div>
 
           <div class="pad-group">
             <div class="pad-head">
-              <span data-i18n="pad_head">Head Gaze</span>
-              <span class="badge" id="head-gaze-badge">center</span>
+              <span data-i18n="pad_head">Head Stick</span>
+              <div class="head-meta">
+                <span class="badge" id="head-gaze-badge">center</span>
+                <button class="btn-mini" id="btn-head-center" title="Center head">🎯</button>
+              </div>
             </div>
-            <div class="dpad" id="dpad-head">
-              <span></span>
-              <button class="dpad-btn" id="pad-look-up" data-look="look_up">⬆️</button>
-              <span></span>
-              <button class="dpad-btn" id="pad-look-left" data-look="look_left">⬅️</button>
-              <button class="dpad-btn" id="pad-look-center" data-look="look_center">🎯</button>
-              <button class="dpad-btn" id="pad-look-right" data-look="look_right">➡️</button>
-              <span></span>
-              <button class="dpad-btn" id="pad-look-down" data-look="look_down">⬇️</button>
-              <span></span>
+            <div class="joystick" id="joy-head" role="slider" aria-label="Head Joystick">
+              <div class="joy-crosshair"></div>
+              <span class="joy-dir n" data-i18n="dir_up">UP</span>
+              <span class="joy-dir s" data-i18n="dir_down">DOWN</span>
+              <span class="joy-dir w" data-i18n="dir_left">LEFT</span>
+              <span class="joy-dir e" data-i18n="dir_right">RIGHT</span>
+              <div class="joy-knob" id="joy-head-knob"></div>
             </div>
             <p class="pad-hint" id="hint-head"></p>
           </div>
@@ -171,6 +164,6 @@
   </main>
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

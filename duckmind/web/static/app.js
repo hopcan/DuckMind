@@ -17,12 +17,18 @@ const I18N = {
     mode_held: "🧊 Hold",
     mode_walk: "🧍 Walk",
     mode_sit: "🪑 Sit",
-    pad_move: "Locomotion",
-    pad_head: "Head Gaze",
+    pad_move: "Drive Stick",
+    pad_head: "Head Stick",
+    dir_fwd: "FWD",
+    dir_back: "BACK",
+    dir_left: "L",
+    dir_right: "R",
+    dir_up: "UP",
+    dir_down: "DOWN",
     mode_badge: (m) => `Mode: ${m}`,
-    hint_move_ok: "Ready (Walk mode)",
+    hint_move_ok: "Drag & hold to walk continuously",
     hint_move_lock: (m) => `Locked in ${m} — switch to Walk`,
-    hint_head_ok: "Ready (Walk / Sit)",
+    hint_head_ok: "Drag to aim head (🎯 to center)",
     hint_head_lock: (m) => `Locked in ${m} — switch to Walk or Sit`,
     hint_duckctl: "Paused while duckctl is active",
     tof_title: "8×8 ToF Depth",
@@ -85,17 +91,23 @@ const I18N = {
     cmd_err: (label, err) => `❌ ${label} 失败：${err}`,
     logs_title: "实时日志",
     clear_logs: "清空",
-    manual_title: "手动控制台（模式联动）",
+    manual_title: "手动摇杆控制台（模式联动）",
     mode_limp: "💤 断电",
     mode_held: "🧊 保持姿态",
     mode_walk: "🧍 行走站立",
     mode_sit: "🪑 坐下",
-    pad_move: "行走与转向",
-    pad_head: "头部姿态",
+    pad_move: "行走摇杆",
+    pad_head: "头部摇杆",
+    dir_fwd: "前",
+    dir_back: "后",
+    dir_left: "左",
+    dir_right: "右",
+    dir_up: "上",
+    dir_down: "下",
     mode_badge: (m) => `当前模式: ${m}`,
-    hint_move_ok: "可控制行走与转向",
+    hint_move_ok: "拖动并按住可持续行走/转向，松手即停",
     hint_move_lock: (m) => `${m} 模式下锁定，请先切到「行走站立」`,
-    hint_head_ok: "可控制头部朝向",
+    hint_head_ok: "拖动实时控制头部朝向（点 🎯 回正）",
     hint_head_lock: (m) => `${m} 模式下锁定，请切到「行走站立」或「坐下」`,
     hint_duckctl: "duckctl 接管中，已锁定",
     tof_title: "8×8 ToF 深度图",
@@ -287,14 +299,14 @@ function updateManualPad(robot, duckctl) {
   const canMove = connected && !duckctlOn && mode === "walk";
   const canHead = connected && !duckctlOn && (mode === "walk" || mode === "sit");
 
-  document.querySelectorAll("#dpad-move [data-move]").forEach((btn) => {
-    btn.disabled = !canMove;
-  });
-  el("pad-stop").disabled = !connected || duckctlOn;
+  const joyMove = el("joy-move");
+  const joyHead = el("joy-head");
+  joyMove.classList.toggle("disabled", !canMove);
+  joyHead.classList.toggle("disabled", !canHead);
+  el("btn-head-center").disabled = !canHead;
 
-  document.querySelectorAll("#dpad-head [data-look]").forEach((btn) => {
-    btn.disabled = !canHead;
-  });
+  if (!canMove && state.moveStickCancel) state.moveStickCancel();
+  if (!canHead && state.headStickCancel) state.headStickCancel();
 
   if (duckctlOn) {
     el("hint-move").textContent = dict.hint_duckctl;
@@ -629,26 +641,158 @@ window.addEventListener("DOMContentLoaded", () => {
   el("mode-walk").addEventListener("click", () => quickAction("stand", "mode-walk", t().mode_walk));
   el("mode-sit").addEventListener("click", () => quickAction("sit", "mode-sit", t().mode_sit));
 
-  // Locomotion D-Pad
-  document.querySelectorAll("#dpad-move [data-move]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const dur = parseFloat(el("move-duration").value || "2");
-      quickAction(btn.dataset.move, btn.id, `${btn.dataset.move} (${dur}s)`, dur);
+  // Virtual analog joystick helper (mouse + touch via Pointer Events)
+  function bindJoystick(padId, knobId, { onAxis, onRelease, continuousMs = 0 }) {
+    const pad = el(padId);
+    const knob = el(knobId);
+    let activePointer = null;
+    let axisX = 0;
+    let axisY = 0;
+    let timer = null;
+    let lastSentAt = 0;
+
+    const maxRadius = () => (pad.clientWidth - knob.offsetWidth) / 2;
+
+    const setKnob = (nx, ny) => {
+      const r = maxRadius();
+      knob.style.transform = `translate(${(nx * r).toFixed(1)}px, ${(-ny * r).toFixed(1)}px)`;
+    };
+
+    const updateFromEvent = (e) => {
+      const rect = pad.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const r = Math.max(1, maxRadius());
+      let dx = e.clientX - cx;
+      let dy = e.clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > r) {
+        dx = (dx / dist) * r;
+        dy = (dy / dist) * r;
+      }
+      axisX = Math.max(-1, Math.min(1, dx / r));
+      axisY = Math.max(-1, Math.min(1, -dy / r));
+      setKnob(axisX, axisY);
+    };
+
+    const stopDrag = (notify = true) => {
+      if (activePointer === null && !timer) return;
+      activePointer = null;
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      axisX = 0;
+      axisY = 0;
+      pad.classList.remove("dragging");
+      setKnob(0, 0);
+      if (notify && onRelease) onRelease();
+    };
+
+    pad.addEventListener("pointerdown", (e) => {
+      if (pad.classList.contains("disabled")) return;
+      e.preventDefault();
+      activePointer = e.pointerId;
+      pad.setPointerCapture(e.pointerId);
+      pad.classList.add("dragging");
+      updateFromEvent(e);
+      onAxis(axisX, axisY);
+      lastSentAt = performance.now();
+      if (continuousMs > 0) {
+        if (timer) clearInterval(timer);
+        timer = setInterval(() => {
+          if (activePointer !== null) onAxis(axisX, axisY);
+        }, continuousMs);
+      }
     });
-  });
-  el("pad-stop").addEventListener("click", async () => {
-    await withButtonFeedback("pad-stop", t().stop, async () => {
-      const res = await fetch("/api/stop", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || res.statusText);
+
+    pad.addEventListener("pointermove", (e) => {
+      if (activePointer !== e.pointerId) return;
+      e.preventDefault();
+      updateFromEvent(e);
+      const now = performance.now();
+      if (now - lastSentAt >= 85) {
+        lastSentAt = now;
+        onAxis(axisX, axisY);
+      }
     });
+
+    const endHandler = (e) => {
+      if (activePointer !== e.pointerId) return;
+      stopDrag(true);
+    };
+    pad.addEventListener("pointerup", endHandler);
+    pad.addEventListener("pointercancel", endHandler);
+    window.addEventListener("blur", () => stopDrag(true));
+
+    return () => stopDrag(true);
+  }
+
+  let moveInFlight = false;
+  state.moveStickCancel = bindJoystick("joy-move", "joy-move-knob", {
+    continuousMs: 100,
+    onAxis: async (x, y) => {
+      el("move-stick-val").textContent = `${y.toFixed(2)}, ${x.toFixed(2)}`;
+      if (moveInFlight) return;
+      moveInFlight = true;
+      try {
+        const res = await fetch("/api/joystick/move", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ x, y }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          el("move-stick-val").textContent = data.braked
+            ? "BRAKE!"
+            : `v:${data.vx.toFixed(2)} ω:${data.vyaw.toFixed(2)}`;
+        }
+      } catch (_) {
+      } finally {
+        moveInFlight = false;
+      }
+    },
+    onRelease: async () => {
+      el("move-stick-val").textContent = "0.00, 0.00";
+      try {
+        await fetch("/api/joystick/stop", { method: "POST" });
+      } catch (_) {}
+    },
   });
 
-  // Head Gaze D-Pad
-  document.querySelectorAll("#dpad-head [data-look]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      quickAction(btn.dataset.look, btn.id, btn.dataset.look);
-    });
+  let headInFlight = false;
+  state.headStickCancel = bindJoystick("joy-head", "joy-head-knob", {
+    continuousMs: 0,
+    onAxis: async (x, y) => {
+      if (headInFlight) return;
+      headInFlight = true;
+      try {
+        const res = await fetch("/api/joystick/head", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ x, y }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.gaze) el("head-gaze-badge").textContent = data.gaze;
+        }
+      } catch (_) {
+      } finally {
+        headInFlight = false;
+      }
+    },
+    onRelease: () => {},
+  });
+
+  el("btn-head-center").addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/joystick/head", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x: 0, y: 0 }),
+      });
+      if (res.ok) el("head-gaze-badge").textContent = "center";
+    } catch (_) {}
   });
 
   sendHeartbeat();

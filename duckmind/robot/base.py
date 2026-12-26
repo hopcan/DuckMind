@@ -53,6 +53,10 @@ class RobotBackend(ABC):
         """Move head to one of LOOK_DIRECTIONS."""
 
     @abstractmethod
+    async def look_target(self, x: float, y: float, z: float, neck_pitch: float = 0.0) -> dict[str, Any]:
+        """Stream a continuous head-look target without blocking settle sleep."""
+
+    @abstractmethod
     async def sit(self) -> dict[str, Any]:
         """Transition duck to seated posture."""
 

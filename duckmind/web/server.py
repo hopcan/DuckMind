@@ -19,7 +19,7 @@ from ..agent.planner import DuckAgent
 from ..config import DuckMindConfig
 from ..control.actions import ActionExecutor
 from ..control.reflex import ReflexEngine
-from ..control.safety import SafetyController
+from ..control.safety import SafetyController, center_upper_tof_min_m
 from ..models.manager import ModelManager
 from ..models.vision import VisionClient
 from ..robot.base import RobotBackend
@@ -81,6 +81,11 @@ class DuckctlOpenRequest(BaseModel):
     name: str | None = None
 
 
+class JoystickAxesRequest(BaseModel):
+    x: float = Field(ge=-1.0, le=1.0)
+    y: float = Field(ge=-1.0, le=1.0)
+
+
 def create_app(
     *,
     config: DuckMindConfig,
@@ -104,21 +109,42 @@ def create_app(
     reflex = ReflexEngine(robot, safety, config.reflex)
     agent = DuckAgent(config, actions)
     duckctl = DuckctlManager(default_name=config.robot.name, mock=isinstance(robot, MockRobot))
+    joystick_state: dict[str, Any] = {"active": False, "last_at": 0.0}
+    deadman_task: asyncio.Task[None] | None = None
     log_buffer = MemoryLogHandler(maxlen=250)
     duckmind_logger = logging.getLogger("duckmind")
     duckmind_logger.addHandler(log_buffer)
     if duckmind_logger.level == logging.NOTSET:
         duckmind_logger.setLevel(logging.INFO)
 
+    async def _joystick_deadman_loop() -> None:
+        while True:
+            await asyncio.sleep(0.15)
+            if joystick_state["active"] and (time.monotonic() - joystick_state["last_at"]) > 0.45:
+                joystick_state["active"] = False
+                safety.is_moving = False
+                try:
+                    await robot.stop()
+                except Exception:
+                    pass
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        nonlocal deadman_task
         log.info("DuckMind starting (mock=%s, duck_ip=%s)", isinstance(robot, MockRobot), duck_ip)
         await robot.connect()
         await models.start()
         reflex.start()
+        deadman_task = asyncio.create_task(_joystick_deadman_loop())
         try:
             yield
         finally:
+            if deadman_task is not None:
+                deadman_task.cancel()
+                try:
+                    await deadman_task
+                except asyncio.CancelledError:
+                    pass
             duckctl.close()
             await reflex.stop()
             await robot.close()
@@ -228,9 +254,72 @@ def create_app(
 
     @app.post("/api/stop")
     async def api_stop() -> dict[str, Any]:
+        joystick_state["active"] = False
         res = await safety.emergency_stop("Dashboard STOP button")
         log.warning("STOP executed: %s", res)
         return res
+
+    @app.post("/api/joystick/move")
+    async def api_joystick_move(req: JoystickAxesRequest) -> dict[str, Any]:
+        safety.record_heartbeat()
+        st = robot.status()
+        mode = st.get("control_mode")
+        if mode != "walk":
+            raise HTTPException(status_code=409, detail=f"Locomotion joystick requires walk mode (current: {mode})")
+
+        # Apply small deadzone to prevent drift
+        x = 0.0 if abs(req.x) < 0.06 else req.x
+        y = 0.0 if abs(req.y) < 0.06 else req.y
+        if x == 0.0 and y == 0.0:
+            joystick_state["active"] = False
+            safety.is_moving = False
+            await robot.stop()
+            return {"ok": True, "vx": 0.0, "vyaw": 0.0, "braked": False}
+
+        vx = y * (config.motion.forward_speed_mps if y >= 0 else config.motion.reverse_speed_mps)
+        vyaw = -x * config.motion.turn_speed_radps
+        braked = False
+        if vx > 0:
+            nearest = center_upper_tof_min_m(robot.get_tof())
+            if nearest is not None and nearest <= config.motion.tof_brake_m:
+                vx = 0.0
+                braked = True
+
+        try:
+            await robot.send_velocity(vx, vyaw)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+
+        joystick_state["active"] = True
+        joystick_state["last_at"] = time.monotonic()
+        safety.is_moving = True
+        return {"ok": True, "vx": round(vx, 3), "vyaw": round(vyaw, 3), "braked": braked}
+
+    @app.post("/api/joystick/head")
+    async def api_joystick_head(req: JoystickAxesRequest) -> dict[str, Any]:
+        safety.record_heartbeat()
+        st = robot.status()
+        mode = st.get("control_mode")
+        if mode not in ("walk", "sit"):
+            raise HTTPException(status_code=409, detail=f"Head joystick requires walk or sit mode (current: {mode})")
+
+        ty = round(-0.6 * req.x, 3)
+        tz = round(0.55 * req.y, 3)
+        try:
+            res = await robot.look_target(1.0, ty, tz, 0.0)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return {"ok": True, "gaze": res.get("gaze"), "y": ty, "z": tz}
+
+    @app.post("/api/joystick/stop")
+    async def api_joystick_stop() -> dict[str, Any]:
+        joystick_state["active"] = False
+        safety.is_moving = False
+        try:
+            await robot.stop()
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
+        return {"ok": True, "stopped": True}
 
     @app.post("/api/mode")
     async def api_mode(req: ModeRequest) -> dict[str, Any]:

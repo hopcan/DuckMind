@@ -132,6 +132,19 @@ class PhysicalRobot(RobotBackend):
         await asyncio.sleep(0.75)
         return {"accepted": True, "direction": direction, "result": res}
 
+    async def look_target(self, x: float, y: float, z: float, neck_pitch: float = 0.0) -> dict[str, Any]:
+        if not self.peer:
+            raise RuntimeError("Robot not connected")
+        target = {"x": float(x), "y": float(y), "z": float(z), "neck_pitch": float(neck_pitch)}
+        res = await self.peer.rpc("robot.look", target, timeout_ms=1000)
+        if abs(y) < 0.12 and abs(z) < 0.12:
+            self.gaze = "center"
+        elif abs(y) >= abs(z):
+            self.gaze = "left" if y > 0 else "right"
+        else:
+            self.gaze = "up" if z > 0 else "down"
+        return {"accepted": True, "target": target, "gaze": self.gaze, "result": res}
+
     async def sit(self) -> dict[str, Any]:
         if not self.peer:
             raise RuntimeError("Robot not connected")

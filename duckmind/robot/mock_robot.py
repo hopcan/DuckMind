@@ -163,6 +163,15 @@ class MockRobot(RobotBackend):
         self.action_log.append({"action": f"look_{direction}", "t": time.monotonic()})
         return {"accepted": True, "direction": direction}
 
+    async def look_target(self, x: float, y: float, z: float, neck_pitch: float = 0.0) -> dict[str, Any]:
+        if abs(y) < 0.12 and abs(z) < 0.12:
+            self.gaze = "center"
+        elif abs(y) >= abs(z):
+            self.gaze = "left" if y > 0 else "right"
+        else:
+            self.gaze = "up" if z > 0 else "down"
+        return {"accepted": True, "target": {"x": x, "y": y, "z": z, "neck_pitch": neck_pitch}, "gaze": self.gaze}
+
     async def sit(self) -> dict[str, Any]:
         await asyncio.sleep(0.05)
         self.posture = "sitting"

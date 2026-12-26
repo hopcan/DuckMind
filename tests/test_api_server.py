@@ -108,4 +108,30 @@ def test_control_mode_transitions():
         assert client.get("/api/status").json()["robot"]["control_mode"] == "walk"
 
 
+def test_joystick_endpoints_respect_control_mode():
+    with _make_client() as client:
+        # In walk mode: both move and head succeed
+        r_move = client.post("/api/joystick/move", json={"x": -0.5, "y": 1.0})
+        assert r_move.status_code == 200
+        assert r_move.json()["vx"] > 0
+        assert r_move.json()["vyaw"] > 0
+
+        r_head = client.post("/api/joystick/head", json={"x": 0.8, "y": 0.2})
+        assert r_head.status_code == 200
+        assert r_head.json()["gaze"] == "right"
+
+        assert client.post("/api/joystick/stop").status_code == 200
+
+        # In sit mode: move is blocked (409), head still works
+        assert client.post("/api/action", json={"action": "sit"}).status_code == 200
+        assert client.post("/api/joystick/move", json={"x": 0.0, "y": 1.0}).status_code == 409
+        assert client.post("/api/joystick/head", json={"x": -0.9, "y": 0.0}).status_code == 200
+
+        # In held mode: both move and head are blocked (409)
+        assert client.post("/api/action", json={"action": "hold"}).status_code == 200
+        assert client.post("/api/joystick/move", json={"x": 0.0, "y": 1.0}).status_code == 409
+        assert client.post("/api/joystick/head", json={"x": 0.0, "y": 0.5}).status_code == 409
+
+
+
 
