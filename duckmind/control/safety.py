@@ -109,6 +109,17 @@ class SafetyController:
         else:
             raise ValueError(f"Not a timed motion action: {action!r}")
 
+        return await self.run_timed_velocity(vx, vyaw, dur, label=action)
+
+    async def run_timed_velocity(
+        self,
+        vx: float,
+        vyaw: float,
+        seconds: float | None = None,
+        *,
+        label: str = "move",
+    ) -> dict[str, Any]:
+        dur = self.clamp_duration(seconds)
         status = self.robot.status()
         safety = status.get("safety") or {}
         if any(safety.get(k) is True for k in ("fallen", "limp", "picked_up")):
@@ -128,7 +139,7 @@ class SafetyController:
                 if not self.heartbeat_fresh():
                     stopped_early_reason = "Dashboard heartbeat lost"
                     break
-                if action == "forward":
+                if vx > 0:
                     nearest = center_upper_tof_min_m(self.robot.get_tof())
                     if nearest is not None and nearest <= self.motion_cfg.tof_brake_m:
                         stopped_early_reason = f"ToF obstacle brake triggered at {nearest * 100:.1f} cm"
@@ -142,7 +153,9 @@ class SafetyController:
         elapsed = round(time.monotonic() - started, 2)
         return {
             "ok": stopped_early_reason is None,
-            "action": action,
+            "action": label,
+            "vx": round(vx, 3),
+            "vyaw": round(vyaw, 3),
             "requested_seconds": dur,
             "elapsed_seconds": elapsed,
             "disabled_modes": disabled,

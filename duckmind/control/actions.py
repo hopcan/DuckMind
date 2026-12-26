@@ -340,21 +340,27 @@ class ActionExecutor:
                 elif horiz in ("right", "slight_right"):
                     last_side = "right"
 
-                planned: list[tuple[str, float]] = []
+                fwd = self.safety.motion_cfg.forward_speed_mps
+                turn = self.safety.motion_cfg.turn_speed_radps
+                planned: list[tuple[str, float, float, float]] = []
                 if horiz == "left":
-                    planned.append(("turn_left", 2.0))
+                    if dist == "near":
+                        planned.append(("turn_left", 0.0, turn, 2.0))
+                    else:
+                        planned.append(("arc_left", 0.45 * fwd, turn, 1.5))
                 elif horiz == "right":
-                    planned.append(("turn_right", 2.0))
+                    if dist == "near":
+                        planned.append(("turn_right", 0.0, -turn, 2.0))
+                    else:
+                        planned.append(("arc_right", 0.45 * fwd, -turn, 1.5))
                 elif horiz == "slight_left":
-                    planned.append(("turn_left", 0.65))
-                    planned.append(("forward", 0.65 if dist == "near" else 1.0))
+                    planned.append(("arc_left", 0.8 * fwd, 0.75 * turn, 0.85 if dist == "near" else 1.2))
                 elif horiz == "slight_right":
-                    planned.append(("turn_right", 0.65))
-                    planned.append(("forward", 0.65 if dist == "near" else 1.0))
+                    planned.append(("arc_right", 0.8 * fwd, -0.75 * turn, 0.85 if dist == "near" else 1.2))
                 else:
-                    planned.append(("forward", 0.7 if dist == "near" else 1.25))
+                    planned.append(("forward", fwd, 0.0, 0.7 if dist == "near" else 1.25))
 
-                step_log["moves"] = [f"{a}({d}s)" for a, d in planned]
+                step_log["moves"] = [f"{lbl}({d}s)" for lbl, _vx, _vyaw, d in planned]
                 log.info(
                     "approach_target('%s') step %d/%d: horiz=%s dist=%s tof=%s cm -> %s",
                     target,
@@ -367,15 +373,15 @@ class ActionExecutor:
                 )
 
                 braked_early = False
-                for act, dur in planned:
+                for lbl, vx, vyaw, dur in planned:
                     if self.safety.is_cancelled():
                         stop_reason = "Cancelled by Stop"
                         break
-                    mres = await self.safety.run_timed_motion(act, dur)
+                    mres = await self.safety.run_timed_velocity(vx, vyaw, dur, label=lbl)
                     if mres.get("stopped_early"):
                         early = str(mres["stopped_early"])
                         step_log["stopped_early"] = early
-                        if "ToF obstacle brake" in early and act == "forward":
+                        if "ToF obstacle brake" in early and vx > 0:
                             arrived = True
                             stop_reason = f"Reached target ({early})"
                         else:
