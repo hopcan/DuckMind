@@ -48,7 +48,7 @@
   "vlm": {
     "enabled": true,
     "base_url": "http://127.0.0.1:11434/v1",
-    "model": "qwen3-vl:8b",
+    "model": "qwen2.5vl:7b",
     "max_tokens": 256,
     "max_image_side": 768,
     "temperature": 0.2,

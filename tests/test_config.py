@@ -9,7 +9,7 @@ from duckmind.config import DuckMindConfig, MotionConfig, load_config
 def test_default_config_loads():
     cfg = load_config()
     assert cfg.llm.model == "nemotron-e4b"
-    assert cfg.vlm.model == "qwen3-vl:8b"
+    assert cfg.vlm.model == "qwen2.5vl:7b"
     assert cfg.motion.forward_speed_mps == 0.4
     assert cfg.motion.reverse_speed_mps == 0.3
     assert cfg.motion.turn_speed_radps == 1.0
