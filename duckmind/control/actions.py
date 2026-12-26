@@ -327,9 +327,9 @@ class ActionExecutor:
                         trace.append(step_log)
                         break
                     search_act = "turn_left" if last_side == "left" else "turn_right"
-                    step_log["moves"].append(f"{search_act}(1.0s)")
-                    log.info("approach_target('%s') step %d/%d: not visible -> %s(1.0s)", target, step, steps_cap, search_act)
-                    await self.safety.run_timed_motion(search_act, 1.0)
+                    step_log["moves"].append(f"{search_act}(2.0s)")
+                    log.info("approach_target('%s') step %d/%d: not visible -> %s(2.0s)", target, step, steps_cap, search_act)
+                    await self.safety.run_timed_motion(search_act, 2.0)
                     await asyncio.sleep(0.25)
                     trace.append(step_log)
                     continue
@@ -342,9 +342,9 @@ class ActionExecutor:
 
                 planned: list[tuple[str, float]] = []
                 if horiz == "left":
-                    planned.append(("turn_left", 1.1))
+                    planned.append(("turn_left", 2.0))
                 elif horiz == "right":
-                    planned.append(("turn_right", 1.1))
+                    planned.append(("turn_right", 2.0))
                 elif horiz == "slight_left":
                     planned.append(("turn_left", 0.65))
                     planned.append(("forward", 0.65 if dist == "near" else 1.0))
